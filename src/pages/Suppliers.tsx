@@ -368,7 +368,6 @@ const Suppliers = () => {
       meat_type: purchaseForm.meat_type,
       weight_kg: Number(purchaseForm.weight_kg) || 0,
       rate_per_kg: Number(purchaseForm.rate_per_kg) || 0,
-      total_amount: Number(purchaseForm.total_amount) || 0,
       paid_amount: Number(purchaseForm.paid_amount) || 0,
       payment_method: purchaseForm.payment_method,
     }).eq("id", purchaseForm.id);
