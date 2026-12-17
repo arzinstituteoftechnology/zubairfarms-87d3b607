@@ -61,7 +61,7 @@ const SidebarContent = ({ role, onSignOut, customersEnabled, onNavigate }: { rol
       <span className="text-[10px] uppercase tracking-wider opacity-60">{t("lang.switch")}</span>
       <LanguageSwitcher />
     </div>
-    <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+    <nav className="sidebar-scroll flex-1 min-h-0 p-3 space-y-1 overflow-y-auto overscroll-contain">
       {navItems
         .filter((n) => !n.adminOnly || isOwner)
         .filter((n: any) => !n.customersModule || customersEnabled)
@@ -207,7 +207,10 @@ const AppLayout = () => {
     <PermissionsProvider>
     <div className="min-h-screen flex bg-background overflow-x-hidden">
       <aside className="hidden lg:block w-64 shrink-0 border-r border-sidebar-border">
-        <SidebarContent role={role} onSignOut={handleSignOut} customersEnabled={customers_module_enabled} />
+        {/* Pinned to the window so the menu scrolls on its own, not with the page. */}
+        <div className="fixed top-0 h-screen w-64">
+          <SidebarContent role={role} onSignOut={handleSignOut} customersEnabled={customers_module_enabled} />
+        </div>
       </aside>
       <div className="flex-1 flex flex-col min-w-0">
         <header className="lg:hidden sticky top-0 z-40 h-14 border-b flex items-center px-3 gap-2 bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-card/80 pt-[env(safe-area-inset-top)]">
