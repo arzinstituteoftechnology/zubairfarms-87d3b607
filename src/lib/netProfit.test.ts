@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { computeNetProfit, sumDeliveryExpense, sumGeneralExpense } from "./netProfit";
+import { valueClosingVariance } from "./closingVariance";
 
 // Reversal/tenant filtering happens at the query layer (Supabase RLS +
 // `.is("reversed_at", null)`); these tests exercise the pure math on the
@@ -113,5 +114,43 @@ describe("computeNetProfit", () => {
       deliveries: [{ fuel_expense: 100, labour_expense: 0, other_expense: 0 }],
     });
     expect(legacy.netProfit).toBe(5_000 - 200 - 100);
+  });
+
+  it("finalized surplus credit is added to Net Profit (Dec 16: 22,708.80 − 5,600 + 1,373.50 = 18,482.30)", () => {
+    const surplusCredit = valueClosingVariance(4.1, 335).surplusCredit;
+    expect(surplusCredit).toBe(1373.5);
+    const r = computeNetProfit({
+      supplies: [{ weight_kg: 1229.1, rate_per_kg: 353.476, cost_per_kg: 335 }],
+      expenses: [{ amount: 5_600 }],
+      deliveries: [],
+      finalizedSurplusCredit: surplusCredit,
+    });
+    expect(r.finalizedSurplusCredit).toBe(1373.5);
+    expect(r.netProfit - r.grossProfit).toBeCloseTo(-5_600 + 1373.5, 6);
+  });
+
+  it("Net Profit = Gross − General − Delivery − Shortage Cost + Surplus Credit", () => {
+    const r = computeNetProfit({
+      supplies: [{ weight_kg: 100, rate_per_kg: 500, cost_per_kg: 400 }], // 10,000
+      expenses: [{ amount: 1_500 }],
+      deliveries: [{ fuel_expense: 500, labour_expense: 300, other_expense: 200 }],
+      finalizedShortageCost: 3_000,
+      finalizedSurplusCredit: 700,
+    });
+    expect(r.netProfit).toBe(5_200);
+  });
+
+  it("draft closing surplus is neither credited nor deducted", () => {
+    const r = computeNetProfit({
+      supplies: [{ weight_kg: 100, rate_per_kg: 500, cost_per_kg: 400 }],
+      expenses: [], deliveries: [], finalizedSurplusCredit: 0,
+    });
+    expect(r.netProfit).toBe(10_000);
+  });
+
+  it("variance is valued at the actual cost rate: shortage kg × rate, surplus kg × rate", () => {
+    expect(valueClosingVariance(-3.5, 370)).toEqual({ shortageCost: 1295, surplusCredit: 0 });
+    expect(valueClosingVariance(4.1, 335)).toEqual({ shortageCost: 0, surplusCredit: 1373.5 });
+    expect(valueClosingVariance(0, 335)).toEqual({ shortageCost: 0, surplusCredit: 0 });
   });
 });

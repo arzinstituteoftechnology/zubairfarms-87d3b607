@@ -3318,9 +3318,21 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: number
       }
+      closing_cost_rates: {
+        Args: { p_from: string; p_to: string }
+        Returns: {
+          closing_date: string
+          cost_rate: number
+          meat_type: string
+        }[]
+      }
       complete_job: {
         Args: { _id: string; _result?: Json }
         Returns: undefined
+      }
+      compute_closing_cost_rate: {
+        Args: { p_date: string; p_meat: string; p_tenant: string }
+        Returns: number
       }
       compute_closing_war: {
         Args: { p_date: string; p_meat: string; p_tenant: string }

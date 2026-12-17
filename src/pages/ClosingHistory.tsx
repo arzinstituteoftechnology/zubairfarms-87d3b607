@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { valueClosingVariance } from "@/lib/closingVariance";
+import { fetchClosingCostRates, rateKey } from "@/lib/closingCostRate";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
@@ -111,16 +113,15 @@ const ClosingHistory = () => {
           r.reverser_name = r.reversed_by ? map.get(r.reversed_by) ?? null : null;
         });
       }
-      // Surplus value valuation using rolling 30-day weighted-average purchase rate
-      const surplusRows = list.filter((r) => Number(r.variance_weight ?? r.difference ?? 0) > 0 && !r.reversed_at);
-      await Promise.all(surplusRows.map(async (r: any) => {
-        const { data } = await supabase.rpc("compute_closing_war", {
-          p_tenant: r.tenant_id, p_meat: r.meat_type, p_date: r.closing_date,
-        });
-        const war = Number(data ?? 0);
-        const varKg = Number(r.variance_weight ?? r.difference ?? 0);
-        r.surplus_value = Math.round(Math.max(0, varKg) * war * 100) / 100;
-      }));
+      // Variance valuation at each day's actual cost rate (supplies cost → day purchases → 30-day WAR).
+      // Shortage cost applies to finalized closings; reversed closings carry no value.
+      const rates = list.length ? await fetchClosingCostRates(from, to) : new Map<string, number>();
+      list.forEach((r: any) => {
+        if (r.reversed_at) { r.surplus_value = 0; return; }
+        const val = valueClosingVariance(r.variance_weight ?? r.difference, rates.get(rateKey(r.closing_date, r.meat_type)) ?? 0);
+        r.surplus_value = val.surplusCredit;
+        if (r.status === "finalized") r.shortage_cost = val.shortageCost;
+      });
       setRows(list); setLoading(false);
     })();
   }, [from, to, meatType, varianceFilter, reloadKey]);
@@ -198,7 +199,7 @@ const ClosingHistory = () => {
                   <TableHead className="text-end">Physical</TableHead>
                   <TableHead className="text-end">Variance</TableHead>
                   <TableHead className="text-end">Shortage Cost</TableHead>
-                  <TableHead className="text-end">Surplus Value</TableHead>
+                  <TableHead className="text-end">Surplus Credit</TableHead>
                   <TableHead>Type</TableHead>
                   <TableHead>Reason</TableHead>
                   <TableHead>Created By</TableHead>

@@ -6,7 +6,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { fmtKg } from "@/lib/constants";
+import { fmtKg, fmtMoney } from "@/lib/constants";
+import { valueClosingVariance } from "@/lib/closingVariance";
+import { fetchClosingCostRate } from "@/lib/closingCostRate";
 import { useSettingsLists, activeOnly } from "@/hooks/useSettingsLists";
 import { useLedgerDate } from "@/hooks/useLedgerDate";
 import { toast } from "sonner";
@@ -133,6 +135,8 @@ const StockClosing = () => {
   const [reverseClosing, setReverseClosing] = useState<{ id: string; meat: string; amount?: number } | null>(null);
   const [confirmIdx, setConfirmIdx] = useState<number | null>(null);
   const [pendingStatus, setPendingStatus] = useState<"draft" | "finalized">("draft");
+  // Actual cost rate per meat type for the selected date (values shortage / surplus)
+  const [costRates, setCostRates] = useState<Record<string, number>>({});
   const [farms, setFarms] = useState<{ id: string; name: string }[]>([]);
   const [shops, setShops] = useState<{ id: string; name: string }[]>([]);
 
@@ -281,6 +285,9 @@ const StockClosing = () => {
       };
     });
     setRows(nextRows);
+    const rateDate = selectedDate;
+    Promise.all(nextRows.map(async (r) => [r.meat_type, await fetchClosingCostRate(r.meat_type, rateDate, tenant?.id).catch(() => 0)] as const))
+      .then((entries) => { if (viewedDateRef.current === rateDate) setCostRates(Object.fromEntries(entries)); });
 
     const { data: auditRows } = await supabase
       .from("stock_adjustments")
@@ -520,6 +527,15 @@ const StockClosing = () => {
                         ) : (
                           <Badge variant="outline" className="text-warning border-warning/40">Surplus</Badge>
                         )}
+                        {diff != null && Math.abs(diff) >= 0.001 && (costRates[r.meat_type] ?? 0) > 0 && (() => {
+                          const val = valueClosingVariance(diff, costRates[r.meat_type]);
+                          return (
+                            <div className="text-[11px] text-muted-foreground mt-1 whitespace-nowrap">
+                              {diff < 0 ? `Shortage cost ${fmtMoney(val.shortageCost)}` : `Surplus credit ${fmtMoney(val.surplusCredit)}`}
+                              <span className="block">@ {fmtMoney(costRates[r.meat_type])}/kg actual cost</span>
+                            </div>
+                          );
+                        })()}
                         {r.status === "finalized" && (
                           <div className="text-[10px] uppercase tracking-wider text-muted-foreground mt-1 inline-flex items-center gap-1"><Lock className="h-2.5 w-2.5" /> finalized</div>
                         )}
@@ -579,7 +595,7 @@ const StockClosing = () => {
                           )}
                           {r.status === "finalized" && (
                             canReverse && r.closingId ? (
-                              <Button size="sm" variant="outline" onClick={() => setReverseClosing({ id: r.closingId!, meat: r.meat_type, amount: r.closingAmount })}>
+                              <Button size="sm" variant="outline" onClick={() => setReverseClosing({ id: r.closingId!, meat: r.meat_type, amount: (() => { const v = valueClosingVariance(diff ?? 0, costRates[r.meat_type] ?? 0); return v.shortageCost || v.surplusCredit; })() })}>
                                 <Undo2 className="h-3.5 w-3.5 mr-1" /> Reverse to edit
                               </Button>
                             ) : (

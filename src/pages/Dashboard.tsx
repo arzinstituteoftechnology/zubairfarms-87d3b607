@@ -17,6 +17,8 @@ import { useModuleFlags } from "@/hooks/useModuleFlags";
 import { SeoHead } from "@/components/SeoHead";
 import { useSettingsLists, activeOnly } from "@/hooks/useSettingsLists";
 import { computeNetProfit } from "@/lib/netProfit";
+import { valueClosingVariance } from "@/lib/closingVariance";
+import { fetchClosingCostRate } from "@/lib/closingCostRate";
 import { computeShopBalances, totalReceivableFromShops } from "@/lib/shopReceivable";
 import { ShopReceivableDialog } from "@/components/ShopReceivableDialog";
 import { FinancialHealthSection } from "@/components/FinancialHealthSection";
@@ -30,6 +32,7 @@ interface KPI {
   generalExpense: number;
   deliveryExpense: number;
   finalizedShortageCost: number;
+  finalizedSurplusCredit: number;
   // Closing variance KPIs for the selected date (all meat types aggregated)
   closingStatus: "none" | "draft" | "finalized" | "reversed" | "mixed";
   expectedClosingKg: number;
@@ -60,7 +63,7 @@ const DEFAULT_REASONS: { value: string; label: string }[] = [
   { value: "other", label: "Other" },
 ];
 const emptyBreakdown = (): Record<string, number> => Object.fromEntries(DEFAULT_REASONS.map(r => [r.value, 0]));
-const emptyKpi: KPI = { purchaseKg: 0, purchaseAmt: 0, supplyKg: 0, supplyAmt: 0, stockKg: 0, profit: 0, grossProfit: 0, generalExpense: 0, deliveryExpense: 0, finalizedShortageCost: 0, closingStatus: "none", expectedClosingKg: 0, physicalClosingKg: 0, shortageKg: 0, surplusKg: 0, shortageCostAll: 0, surplusEstValue: 0, hasActivityWithoutClosing: false, closingCount: 0, payableToFarms: 0, receivableFromCustomers: 0, receivableFromShops: 0, recoveryToday: 0, recoveryWeek: 0, recoveryMonth: 0, mortalityToday: 0, mortalityWeek: 0, mortalityMonth: 0, mortalityCost: 0, inventoryLossToday: 0, breakdownToday: emptyBreakdown(), breakdownWeek: emptyBreakdown(), breakdownMonth: emptyBreakdown() };
+const emptyKpi: KPI = { purchaseKg: 0, purchaseAmt: 0, supplyKg: 0, supplyAmt: 0, stockKg: 0, profit: 0, grossProfit: 0, generalExpense: 0, deliveryExpense: 0, finalizedShortageCost: 0, finalizedSurplusCredit: 0, closingStatus: "none", expectedClosingKg: 0, physicalClosingKg: 0, shortageKg: 0, surplusKg: 0, shortageCostAll: 0, surplusEstValue: 0, hasActivityWithoutClosing: false, closingCount: 0, payableToFarms: 0, receivableFromCustomers: 0, receivableFromShops: 0, recoveryToday: 0, recoveryWeek: 0, recoveryMonth: 0, mortalityToday: 0, mortalityWeek: 0, mortalityMonth: 0, mortalityCost: 0, inventoryLossToday: 0, breakdownToday: emptyBreakdown(), breakdownWeek: emptyBreakdown(), breakdownMonth: emptyBreakdown() };
 
 // While the first load is in flight, cards show a placeholder instead of 0.00.
 const KpiLoadingCtx = createContext(false);
@@ -202,16 +205,15 @@ const Dashboard = () => {
         .select("id, tenant_id, meat_type, opening_stock, purchases_kg, supplies_kg, positive_adjustments_kg, negative_adjustments_kg, mortality_weight, expected_closing_stock, physical_stock, system_stock, variance_weight, variance_type, shortage_cost, status, reversed_at, closing_date")
         .eq("closing_date", today);
       const closingRows = (closingsToday ?? []) as any[];
-      // WAR per meat_type (batched) for KPI display of the "provisional" draft cost
+      // Actual cost rate per meat type for the date (supplies cost → day purchases → 30-day WAR)
       const closingMeats = Array.from(new Set(closingRows.map((c) => c.meat_type)));
       const warMap = new Map<string, number>();
       await Promise.all(closingMeats.map(async (mt) => {
         const tenantId = (closingRows.find((c) => c.meat_type === mt) as any)?.tenant_id;
-        const { data } = await supabase.rpc("compute_closing_war", { p_tenant: tenantId ?? null, p_meat: mt, p_date: today });
-        warMap.set(mt, Number(data ?? 0));
+        warMap.set(mt, await fetchClosingCostRate(mt, today, tenantId ?? null));
       }));
       let expectedClosingKg = 0, physicalClosingKg = 0, shortageKg = 0, surplusKg = 0;
-      let shortageCostAll = 0, surplusEstValue = 0, finalizedShortageCost = 0;
+      let shortageCostAll = 0, surplusEstValue = 0, finalizedShortageCost = 0, finalizedSurplusCredit = 0;
       let draftCount = 0, finalCount = 0, reversedCount = 0;
       closingRows.forEach((c) => {
         if (c.reversed_at) { reversedCount++; return; }
@@ -224,11 +226,14 @@ const Dashboard = () => {
         physicalClosingKg += phys;
         if (vw < 0) shortageKg += Math.abs(vw);
         else if (vw > 0) surplusKg += vw;
-        const war = warMap.get(c.meat_type) ?? 0;
-        const sCost = Number(c.shortage_cost ?? 0) || (vw < 0 ? Math.abs(vw) * war : 0);
-        shortageCostAll += sCost;
-        if (vw > 0) surplusEstValue += vw * war;
-        if (c.status === "finalized" && !c.reversed_at) finalizedShortageCost += sCost;
+        // Variance kg × the day's actual cost rate (never the 30-day average).
+        const val = valueClosingVariance(vw, warMap.get(c.meat_type) ?? 0);
+        shortageCostAll += val.shortageCost;
+        surplusEstValue += val.surplusCredit;
+        if (c.status === "finalized" && !c.reversed_at) {
+          finalizedShortageCost += val.shortageCost;
+          finalizedSurplusCredit += val.surplusCredit;
+        }
       });
       const closingStatus: KPI["closingStatus"] =
         closingRows.length === 0 ? "none"
@@ -241,7 +246,7 @@ const Dashboard = () => {
         (((pAll ?? []).length + (sAll ?? []).length) > 0);
 
       // Net Profit (single source of truth: src/lib/netProfit.ts):
-      //   Gross Profit − General Expense − Delivery Expense − Finalized Shortage Cost
+      //   Gross Profit − General Expense − Delivery Expense − Finalized Shortage Cost + Finalized Surplus Credit
       // Gross Profit stays PER SUPPLY LINE: Σ supplied_weight × (sale_rate − cost_per_kg).
       // Remaining stock is inventory, not loss — we do NOT subtract full purchase value.
       // Delivery costs live on the delivery record; the expenses table does NOT
@@ -254,6 +259,7 @@ const Dashboard = () => {
         expenses: dayExpenses ?? [],
         deliveries: dayDeliveries ?? [],
         finalizedShortageCost,
+        finalizedSurplusCredit,
       });
       const profit = np.netProfit;
       const grossProfit = np.grossProfit;
@@ -355,7 +361,7 @@ const Dashboard = () => {
       });
       const inventoryLossToday = Object.values(breakdownToday).reduce((a, v) => a + v, 0);
 
-      setKpi({ purchaseKg, purchaseAmt, supplyKg, supplyAmt, stockKg, profit, grossProfit, generalExpense, deliveryExpense, finalizedShortageCost, closingStatus, expectedClosingKg, physicalClosingKg, shortageKg, surplusKg, shortageCostAll, surplusEstValue, hasActivityWithoutClosing, closingCount: closingRows.length, payableToFarms, receivableFromCustomers, receivableFromShops, recoveryToday, recoveryWeek, recoveryMonth, mortalityToday, mortalityWeek, mortalityMonth, mortalityCost, inventoryLossToday, breakdownToday, breakdownWeek, breakdownMonth, posCount: pos.count, posTotal: pos.total, posPaid: pos.paid, posDue: pos.due, posKg: pos.kg });
+      setKpi({ purchaseKg, purchaseAmt, supplyKg, supplyAmt, stockKg, profit, grossProfit, generalExpense, deliveryExpense, finalizedShortageCost, finalizedSurplusCredit, closingStatus, expectedClosingKg, physicalClosingKg, shortageKg, surplusKg, shortageCostAll, surplusEstValue, hasActivityWithoutClosing, closingCount: closingRows.length, payableToFarms, receivableFromCustomers, receivableFromShops, recoveryToday, recoveryWeek, recoveryMonth, mortalityToday, mortalityWeek, mortalityMonth, mortalityCost, inventoryLossToday, breakdownToday, breakdownWeek, breakdownMonth, posCount: pos.count, posTotal: pos.total, posPaid: pos.paid, posDue: pos.due, posKg: pos.kg });
 
       // 7-day chart ending at selected date
       const days: any[] = [];
@@ -429,7 +435,7 @@ const Dashboard = () => {
           sub={
             (kpi.closingStatus === "draft" || kpi.closingStatus === "mixed")
               ? `Gross ${fmtMoney(kpi.grossProfit)} − Exp ${fmtMoney(kpi.generalExpense)} − Del ${fmtMoney(kpi.deliveryExpense)} · Provisional (closing not finalized)`
-              : `Gross ${fmtMoney(kpi.grossProfit)} − Exp ${fmtMoney(kpi.generalExpense)} − Del ${fmtMoney(kpi.deliveryExpense)}${kpi.finalizedShortageCost > 0 ? ` − Shortage ${fmtMoney(kpi.finalizedShortageCost)}` : ""}`
+              : `Gross ${fmtMoney(kpi.grossProfit)} − Exp ${fmtMoney(kpi.generalExpense)} − Del ${fmtMoney(kpi.deliveryExpense)}${kpi.finalizedShortageCost > 0 ? ` − Shortage ${fmtMoney(kpi.finalizedShortageCost)}` : ""}${kpi.finalizedSurplusCredit > 0 ? ` + Surplus Credit ${fmtMoney(kpi.finalizedSurplusCredit)}` : ""}`
           }
         />
         <KpiCard
@@ -569,9 +575,9 @@ const Dashboard = () => {
         />
         <KpiCard
           icon={Wallet}
-          label="Surplus Est. Value"
+          label={`Surplus Credit on ${selectedDate}`}
           value={fmtMoney(kpi.surplusEstValue)}
-          sub="Estimated — not recognized as profit"
+          sub={kpi.finalizedSurplusCredit < kpi.surplusEstValue ? "Provisional — closing not finalized" : "Added to Net Profit"}
           tone={kpi.surplusEstValue > 0 ? "warning" : "default"}
         />
         <KpiCard icon={Boxes} label={`Expected Closing on ${selectedDate}`} value={fmtKg(kpi.expectedClosingKg)} sub="Opening + Purchases − Supplies + Adj − Mortality" />

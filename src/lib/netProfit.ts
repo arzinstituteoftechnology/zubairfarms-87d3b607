@@ -6,18 +6,20 @@
  *   General Expense = Σ expenses.amount for the date (active/non-reversed)
  *   Delivery Expense= Σ (fuel_expense + labour_expense + other_expense)
  *                     from deliveries whose loading_date matches the date
- *   Shortage Cost   = Σ finalized-unreversed stock_closings.shortage_cost for the date
- *   Net Profit      = Gross − General − Delivery − Shortage Cost
+ *   Shortage Cost   = Σ finalized-unreversed closing shortage kg × actual cost rate
+ *   Surplus Credit  = Σ finalized-unreversed closing surplus kg × actual cost rate
+ *   Net Profit      = Gross − General − Delivery − Shortage Cost + Surplus Credit
  *
  * The helper is pure — callers pass in already-filtered rows so the same
  * math works in the UI, in tests, and in reports/exports. This is the
  * single source of truth for Net Profit; do NOT duplicate the formula
  * anywhere else.
  *
- * NOTE: only finalized (non-reversed) closings contribute shortageCost.
- * Draft closings must pass `finalizedShortageCost = 0` — they display as
- * "Provisional" in the UI but do not lock profit. Surplus never inflates
- * profit. Mortality and negative adjustments are already reflected in the
+ * NOTE: only finalized (non-reversed) closings contribute shortage cost or
+ * surplus credit. Draft closings must pass 0 for both — they display as
+ * "Provisional" in the UI and are neither deducted nor credited. Gross already
+ * charges cost on every supplied kg, so surplus kg is credited back at the
+ * same actual cost rate. Mortality and negative adjustments are already reflected in the
  * expected-stock formula so they do not double-count here.
  */
 import { calcRealizedProfit, type SupplyProfitLine } from "./profit";
@@ -34,6 +36,7 @@ export interface NetProfitBreakdown {
   generalExpense: number;
   deliveryExpense: number;
   finalizedShortageCost: number;
+  finalizedSurplusCredit: number;
   netProfit: number;
 }
 
@@ -55,16 +58,19 @@ export function computeNetProfit(input: {
   expenses: ExpenseRow[] | null | undefined;
   deliveries: DeliveryExpenseRow[] | null | undefined;
   finalizedShortageCost?: number | string | null | undefined;
+  finalizedSurplusCredit?: number | string | null | undefined;
 }): NetProfitBreakdown {
   const grossProfit = calcRealizedProfit(input.supplies ?? []);
   const generalExpense = sumGeneralExpense(input.expenses ?? []);
   const deliveryExpense = sumDeliveryExpense(input.deliveries ?? []);
   const finalizedShortageCost = Math.max(0, n(input.finalizedShortageCost));
+  const finalizedSurplusCredit = Math.max(0, n(input.finalizedSurplusCredit));
   return {
     grossProfit,
     generalExpense,
     deliveryExpense,
     finalizedShortageCost,
-    netProfit: grossProfit - generalExpense - deliveryExpense - finalizedShortageCost,
+    finalizedSurplusCredit,
+    netProfit: grossProfit - generalExpense - deliveryExpense - finalizedShortageCost + finalizedSurplusCredit,
   };
 }

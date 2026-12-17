@@ -6,7 +6,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { computeNetProfit } from "@/lib/netProfit";
-import { reconcileClosing } from "@/lib/closingVariance";
+import { reconcileClosing, valueClosingVariance } from "@/lib/closingVariance";
+import { fetchClosingCostRates, rateKey } from "@/lib/closingCostRate";
 import { computeFarmBalances, totalPayableToFarms } from "@/lib/farmPayable";
 import { computeShopBalances, totalReceivableFromShops } from "@/lib/shopReceivable";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -433,17 +434,15 @@ const loaders: Record<string, ReportDef["load"]> = {
     if (f.closing_status !== "all") q = q.eq("status", f.closing_status as any);
     q = applyReversedFilter(q, f.includeReversed);
     const { data } = await q;
-    // Rolling 30-day WAR per closing (for surplus estimated value)
+    // Variance valued at each day's actual cost rate (supplies cost → day purchases → 30-day WAR)
+    const rates = await fetchClosingCostRates(f.from, f.to);
     const rows = await Promise.all((data ?? []).map(async (r: any) => {
-      let war = 0;
-      const { data: warRes } = await supabase.rpc("compute_closing_war" as any, {
-        p_meat_type: r.meat_type, p_ref_date: r.closing_date,
-      }).maybeSingle();
-      war = num(warRes ?? 0);
+      const active = r.status === "finalized" && !r.reversed_at;
+      const val = valueClosingVariance(r.variance_weight, rates.get(rateKey(r.closing_date, r.meat_type)) ?? 0);
       return {
         ...r,
-        surplus_estimated_value: r.variance_type === "surplus"
-          ? round2(num(r.variance_weight) * war) : 0,
+        shortage_cost: active ? val.shortageCost : num(r.shortage_cost),
+        surplus_estimated_value: r.reversed_at ? 0 : val.surplusCredit,
         reason_label: r.reason ? (REASONS_LABEL[r.reason] ?? r.reason) : "—",
         // Mortality = entries during the day + mortality found at closing (the shortage itself), counted once.
         mortality_total: round2(num(r.mortality_weight) + (r.reason === "mortality" && num(r.variance_weight) < 0 ? Math.abs(num(r.variance_weight)) : 0)),
@@ -476,7 +475,7 @@ const loaders: Record<string, ReportDef["load"]> = {
         { label: "Type", key: "variance_type" },
         { label: "Reason", key: "reason_label" },
         { label: "Shortage Cost", key: "shortage_cost", format: "money", align: "right" },
-        { label: "Surplus Value", key: "surplus_estimated_value", format: "money", align: "right" },
+        { label: "Surplus Credit", key: "surplus_estimated_value", format: "money", align: "right" },
         { label: "Status", key: "status" },
         { label: "Created By", key: "created_by_name" },
         { label: "Finalized By", key: "finalized_by_name" },
@@ -488,13 +487,13 @@ const loaders: Record<string, ReportDef["load"]> = {
         { label: "Entries", value: String(rows.length) },
         { label: "Net Variance", value: fmtKg(totalVar) },
         { label: "Finalized Shortage Cost", value: fmtMoney(totalShort) },
-        { label: "Finalized Surplus Value", value: fmtMoney(totalSurp) },
+        { label: "Finalized Surplus Credit", value: fmtMoney(totalSurp) },
       ],
       kpis: [
         { label: "Closings", value: String(rows.length), icon: ClipboardCheck, tone: "bg-blue-500" },
         { label: "Net Variance", value: fmtKg(totalVar), icon: PackageMinus, tone: "bg-orange-500" },
         { label: "Shortage Cost", value: fmtMoney(totalShort), icon: TrendingDown, tone: "bg-red-500" },
-        { label: "Surplus Value", value: fmtMoney(totalSurp), icon: TrendingUp, tone: "bg-emerald-500" },
+        { label: "Surplus Credit", value: fmtMoney(totalSurp), icon: TrendingUp, tone: "bg-emerald-500" },
       ],
     };
   },
@@ -705,10 +704,12 @@ const loaders: Record<string, ReportDef["load"]> = {
       .order("closing_date", { ascending: false });
     if (f.meat_type !== "all") q = q.eq("meat_type", f.meat_type);
     const { data } = await q;
+    const rates = await fetchClosingCostRates(f.from, f.to);
     const rows = (data ?? []).map((r: any) => ({
       ...r,
       shortage_kg: round2(Math.abs(num(r.variance_weight))),
-      war: num(r.shortage_cost) / (Math.abs(num(r.variance_weight)) || 1),
+      war: rates.get(rateKey(r.closing_date, r.meat_type)) ?? 0,
+      shortage_cost: valueClosingVariance(r.variance_weight, rates.get(rateKey(r.closing_date, r.meat_type)) ?? 0).shortageCost,
       reason_label: r.reason ? (REASONS_LABEL[r.reason] ?? r.reason) : "—",
       finalized_by_name: r.finalized_by ? o.userMap.get(r.finalized_by) ?? "—" : "—",
     }));
@@ -720,7 +721,7 @@ const loaders: Record<string, ReportDef["load"]> = {
         { label: "Date", key: "closing_date" },
         { label: "Meat", key: "meat_type" },
         { label: "Shortage (kg)", key: "shortage_kg", format: "kg", align: "right" },
-        { label: "WAR", key: "war", format: "money", align: "right" },
+        { label: "Cost Rate", key: "war", format: "money", align: "right" },
         { label: "Shortage Cost", key: "shortage_cost", format: "money", align: "right" },
         { label: "Reason", key: "reason_label" },
         { label: "Notes", key: "notes" },
@@ -747,16 +748,14 @@ const loaders: Record<string, ReportDef["load"]> = {
       .order("closing_date", { ascending: false });
     if (f.meat_type !== "all") q = q.eq("meat_type", f.meat_type);
     const { data } = await q;
+    const rates = await fetchClosingCostRates(f.from, f.to);
     const rows = await Promise.all((data ?? []).map(async (r: any) => {
-      const { data: warRes } = await supabase.rpc("compute_closing_war" as any, {
-        p_meat_type: r.meat_type, p_ref_date: r.closing_date,
-      }).maybeSingle();
-      const war = num(warRes ?? 0);
+      const war = rates.get(rateKey(r.closing_date, r.meat_type)) ?? 0;
       return {
         ...r,
         surplus_kg: round2(num(r.variance_weight)),
         war,
-        surplus_value: round2(num(r.variance_weight) * war),
+        surplus_value: valueClosingVariance(r.variance_weight, war).surplusCredit,
         reason_label: r.reason ? (REASONS_LABEL[r.reason] ?? r.reason) : "—",
         finalized_by_name: r.finalized_by ? o.userMap.get(r.finalized_by) ?? "—" : "—",
       };
@@ -769,21 +768,21 @@ const loaders: Record<string, ReportDef["load"]> = {
         { label: "Date", key: "closing_date" },
         { label: "Meat", key: "meat_type" },
         { label: "Surplus (kg)", key: "surplus_kg", format: "kg", align: "right" },
-        { label: "Valuation Rate", key: "war", format: "money", align: "right" },
-        { label: "Est. Value", key: "surplus_value", format: "money", align: "right" },
+        { label: "Cost Rate", key: "war", format: "money", align: "right" },
+        { label: "Surplus Credit", key: "surplus_value", format: "money", align: "right" },
         { label: "Reason", key: "reason_label" },
         { label: "Notes", key: "notes" },
         { label: "Finalized By", key: "finalized_by_name" },
       ],
       totals: [
         { label: "Total Surplus", value: fmtKg(tKg) },
-        { label: "Total Est. Value", value: fmtMoney(tVal) },
+        { label: "Total Surplus Credit", value: fmtMoney(tVal) },
         { label: "Entries", value: String(rows.length) },
       ],
       kpis: [
         { label: "Surplus Events", value: String(rows.length), icon: PackagePlus, tone: "bg-emerald-500" },
         { label: "Total Surplus", value: fmtKg(tKg), icon: TrendingUp, tone: "bg-emerald-500" },
-        { label: "Est. Value (info)", value: fmtMoney(tVal), icon: DollarSign, tone: "bg-teal-500" },
+        { label: "Surplus Credit", value: fmtMoney(tVal), icon: DollarSign, tone: "bg-teal-500" },
       ],
     };
   },
@@ -929,11 +928,18 @@ const loaders: Record<string, ReportDef["load"]> = {
         .gte("expense_date", f.from).lte("expense_date", f.to),
       supabase.from("deliveries").select("fuel_expense, labour_expense, other_expense, loading_date")
         .gte("loading_date", f.from).lte("loading_date", f.to),
-      supabase.from("stock_closings").select("shortage_cost, closing_date, status, variance_type, reversed_at")
+      supabase.from("stock_closings").select("closing_date, meat_type, variance_weight, status, variance_type, reversed_at")
         .gte("closing_date", f.from).lte("closing_date", f.to)
-        .eq("status", "finalized" as any).eq("variance_type", "shortage" as any).is("reversed_at", null),
+        .eq("status", "finalized" as any).in("variance_type", ["shortage", "surplus"] as any).is("reversed_at", null),
     ]);
-    const shortageCost = (sc ?? []).reduce((a, r: any) => a + num(r.shortage_cost), 0);
+    // Finalized, non-reversed closings only: variance kg × the day's actual cost rate.
+    const rates = await fetchClosingCostRates(f.from, f.to);
+    let shortageCost = 0, surplusCredit = 0;
+    (sc ?? []).forEach((r: any) => {
+      const val = valueClosingVariance(r.variance_weight, rates.get(rateKey(r.closing_date, r.meat_type)) ?? 0);
+      shortageCost += val.shortageCost;
+      surplusCredit += val.surplusCredit;
+    });
     const posRows = await fetchPosSales(f.from, f.to);
     const posLines = posProfitLines(posRows);
     const posGross = posLines.reduce((a, l) => a + num(l.weight_kg) * (num(l.rate_per_kg) - num(l.cost_per_kg)), 0);
@@ -942,14 +948,16 @@ const loaders: Record<string, ReportDef["load"]> = {
       expenses: exp ?? [],
       deliveries: del ?? [],
       finalizedShortageCost: shortageCost,
+      finalizedSurplusCredit: surplusCredit,
     });
     const rows = [
       { line: "Gross Profit",              formula: "Σ (rate − cost) × weight (supplies + POS)",  amount: bd.grossProfit },
       { line: "  of which POS sales",       formula: "Σ (final rate − cost) × kg − discount", amount: round2(posGross) },
       { line: "− General Expenses",        formula: "Σ expenses.amount",           amount: -bd.generalExpense },
       { line: "− Truck Delivery Expenses", formula: "Σ (fuel + labour + other)",   amount: -bd.deliveryExpense },
-      { line: "− Finalized Shortage Cost", formula: "Σ finalized shortage.cost",   amount: -bd.finalizedShortageCost },
-      { line: "= Net Profit",              formula: "Gross − Gen − Del − Shortage", amount: bd.netProfit },
+      { line: "− Finalized Shortage Cost", formula: "Σ shortage kg × actual cost rate", amount: -bd.finalizedShortageCost },
+      { line: "+ Finalized Surplus Credit", formula: "Σ surplus kg × actual cost rate", amount: bd.finalizedSurplusCredit },
+      { line: "= Net Profit",              formula: "Gross − Gen − Del − Shortage + Surplus", amount: bd.netProfit },
     ];
     return {
       rows,
@@ -963,6 +971,7 @@ const loaders: Record<string, ReportDef["load"]> = {
         { label: "General Exp", value: fmtMoney(bd.generalExpense) },
         { label: "Delivery Exp", value: fmtMoney(bd.deliveryExpense) },
         { label: "Shortage Cost", value: fmtMoney(bd.finalizedShortageCost) },
+        { label: "Surplus Credit", value: fmtMoney(bd.finalizedSurplusCredit) },
         { label: "Net Profit", value: fmtMoney(bd.netProfit) },
       ],
       kpis: [
@@ -970,6 +979,7 @@ const loaders: Record<string, ReportDef["load"]> = {
         { label: "General Exp", value: fmtMoney(bd.generalExpense), icon: Wallet, tone: "bg-orange-500" },
         { label: "Delivery Exp", value: fmtMoney(bd.deliveryExpense), icon: Truck, tone: "bg-orange-500" },
         { label: "Shortage Cost", value: fmtMoney(bd.finalizedShortageCost), icon: TrendingDown, tone: "bg-red-500" },
+        { label: "Surplus Credit", value: fmtMoney(bd.finalizedSurplusCredit), icon: TrendingUp, tone: "bg-emerald-500" },
         { label: "Net Profit", value: fmtMoney(bd.netProfit), icon: Calculator, tone: bd.netProfit >= 0 ? "bg-purple-500" : "bg-red-500" },
       ],
     };

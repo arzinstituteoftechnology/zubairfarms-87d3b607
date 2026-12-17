@@ -11,11 +11,12 @@
  *   varianceWeight       = physical − expected
  *   shortageWeight       = |min(variance, 0)|
  *   surplusWeight        = max(variance, 0)
- *   shortageCost         = shortageWeight × weightedAvgPurchaseRate
- *   surplusEstimatedVal  = surplusWeight  × weightedAvgPurchaseRate   (informational only)
+ *   shortageCost         = shortageWeight × actualCostRate
+ *   surplusCredit        = surplusWeight  × actualCostRate
  *
- * Surplus never increases profit. Only the finalized (non-reversed) shortageCost
- * feeds Net Profit (see src/lib/netProfit.ts).
+ * actualCostRate is the day's actual cost per kg (see src/lib/closingCostRate.ts),
+ * not the 30-day average. Only finalized (non-reversed) closings feed Net Profit:
+ * shortageCost is deducted and surplusCredit is added (see src/lib/netProfit.ts).
  */
 
 export type VarianceType = "balanced" | "shortage" | "surplus";
@@ -68,10 +69,22 @@ export function classifyVariance(physical: number | string | null | undefined, e
 
 export function valuedVariance(shortageKg: number, surplusKg: number, war: number | string | null | undefined) {
   const rate = n(war);
+  const surplusCredit = round2(surplusKg * rate);
   return {
     shortageCost: round2(shortageKg * rate),
-    surplusEstimatedValue: round2(surplusKg * rate),
+    surplusCredit,
+    surplusEstimatedValue: surplusCredit,
     weightedAvgPurchaseRate: round2(rate),
+  };
+}
+
+/** Value a closing's signed variance (kg) at the day's actual cost rate. */
+export function valueClosingVariance(varianceKg: number | string | null | undefined, rate: number | string | null | undefined) {
+  const v = n(varianceKg);
+  const r = n(rate);
+  return {
+    shortageCost: v < 0 ? round2(Math.abs(v) * r) : 0,
+    surplusCredit: v > 0 ? round2(v * r) : 0,
   };
 }
 
