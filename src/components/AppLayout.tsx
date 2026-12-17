@@ -177,7 +177,7 @@ const SidebarContent = ({ role, onSignOut, customersEnabled, onNavigate }: { rol
 };
 
 const AppLayout = () => {
-  const { session, loading, role, signOut } = useAuth();
+  const { user, loading, role, signOut } = useAuth();
   const navigate = useNavigate();
   const { t } = useTranslation();
   const { selectedDate, setSelectedDate, today, isToday } = useLedgerDate();
@@ -189,10 +189,11 @@ const AppLayout = () => {
   useEffect(() => { setDrawerOpen(false); }, [location.pathname]);
 
   useEffect(() => {
-    if (!loading && !session) navigate("/login", { replace: true });
-  }, [loading, session, navigate]);
+    if (!loading && !user) navigate("/login", { replace: true });
+  }, [loading, user, navigate]);
 
-  if (loading || !session) {
+  // A user known from the last visit renders at once; the session is validated in the background.
+  if (loading || !user) {
     return <div className="min-h-screen flex items-center justify-center text-muted-foreground">{t("common.loading")}</div>;
   }
 

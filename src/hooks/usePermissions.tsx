@@ -1,4 +1,5 @@
-import { createContext, useContext, useEffect, useState, ReactNode, useCallback, useMemo } from "react";
+import { createContext, useContext, useEffect, useRef, useState, ReactNode, useCallback, useMemo } from "react";
+import { PERMISSIONS_KEY, readSnapshot, writeSnapshot } from "@/lib/queryClient";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 
@@ -27,51 +28,66 @@ const Ctx = createContext<PermCtx>({
 type Key = string;
 const k = (m: string, a: string): Key => `${m}::${a}`;
 
+interface CachedPerms { uid: string; tenantRole: TenantRole | null; status: "active" | "disabled" | null; perms: Record<Key, boolean> }
+
 export const PermissionsProvider = ({ children }: { children: ReactNode }) => {
-  const { session, isSuperAdmin } = useAuth();
-  const [loading, setLoading] = useState(true);
-  const [tenantRole, setTenantRole] = useState<TenantRole | null>(null);
-  const [status, setStatus] = useState<"active" | "disabled" | null>(null);
-  const [perms, setPerms] = useState<Record<Key, boolean>>({});
+  const { session, user, isSuperAdmin } = useAuth();
+  const sessionUid = session?.user?.id ?? null;
+  const knownUid = user?.id ?? null;
+  // Permissions saved from the last visit let a reload render without waiting.
+  const [initial] = useState(() => readSnapshot<CachedPerms>(PERMISSIONS_KEY, knownUid));
+  const [loading, setLoading] = useState(!initial && !!knownUid);
+  const [tenantRole, setTenantRole] = useState<TenantRole | null>(initial?.tenantRole ?? null);
+  const [status, setStatus] = useState<"active" | "disabled" | null>(initial?.status ?? null);
+  const [perms, setPerms] = useState<Record<Key, boolean>>(initial?.perms ?? {});
+  /** User whose permissions are currently held in state. */
+  const loadedFor = useRef<string | null>(initial?.uid ?? null);
 
   const load = useCallback(async () => {
-    if (!session?.user) { setLoading(false); return; }
-    setLoading(true);
-    // tenant_users
-    const { data: tu } = await (supabase as any).from("tenant_users")
-      .select("tenant_role, status").eq("user_id", session.user.id).maybeSingle();
-    const role = (tu?.tenant_role as TenantRole) ?? null;
-    setTenantRole(role);
-    setStatus((tu?.status as any) ?? null);
-
-    if (role === "owner" || isSuperAdmin) {
-      setPerms({});
-      setLoading(false);
+    if (!sessionUid) {
+      // No one signed in: nothing to check. A user known from the last visit
+      // keeps the saved permissions until the session is confirmed.
+      if (!knownUid) { loadedFor.current = null; setTenantRole(null); setStatus(null); setPerms({}); setLoading(false); }
       return;
     }
-    const [{ data: rolePerms }, { data: overrides }] = await Promise.all([
-      (supabase as any).from("role_permissions").select("module, action, allowed").eq("role", role ?? "read_only"),
-      (supabase as any).from("user_permission_overrides").select("module, action, allowed").eq("user_id", session.user.id),
-    ]);
-    const map: Record<Key, boolean> = {};
-    (rolePerms ?? []).forEach((r: any) => { map[k(r.module, r.action)] = !!r.allowed; });
-    (overrides ?? []).forEach((r: any) => { map[k(r.module, r.action)] = !!r.allowed; });
+    // Placeholder only when these are a different user's permissions; a token
+    // refresh or tab focus re-checks quietly in the background.
+    if (loadedFor.current !== sessionUid) setLoading(true);
+    // tenant_users
+    const { data: tu, error } = await (supabase as any).from("tenant_users")
+      .select("tenant_role, status").eq("user_id", sessionUid).maybeSingle();
+    if (error && loadedFor.current === sessionUid) return; // keep what is shown on a failed re-check
+    const role = (tu?.tenant_role as TenantRole) ?? null;
+    const nextStatus = (tu?.status as any) ?? null;
+    let map: Record<Key, boolean> = {};
+    if (!(role === "owner" || isSuperAdmin)) {
+      const [{ data: rolePerms }, { data: overrides }] = await Promise.all([
+        (supabase as any).from("role_permissions").select("module, action, allowed").eq("role", role ?? "read_only"),
+        (supabase as any).from("user_permission_overrides").select("module, action, allowed").eq("user_id", sessionUid),
+      ]);
+      (rolePerms ?? []).forEach((r: any) => { map[k(r.module, r.action)] = !!r.allowed; });
+      (overrides ?? []).forEach((r: any) => { map[k(r.module, r.action)] = !!r.allowed; });
+    }
+    setTenantRole(role);
+    setStatus(nextStatus);
     setPerms(map);
+    loadedFor.current = sessionUid;
+    writeSnapshot(PERMISSIONS_KEY, { uid: sessionUid, tenantRole: role, status: nextStatus, perms: map } satisfies CachedPerms);
     setLoading(false);
-  }, [session, isSuperAdmin]);
+  }, [sessionUid, knownUid, isSuperAdmin]);
 
   useEffect(() => { load(); }, [load]);
 
   useEffect(() => {
-    if (!session?.user) return;
+    if (!sessionUid) return;
     const ch = supabase
       .channel("perm-live" + "-" + Math.random().toString(36).slice(2))
       .on("postgres_changes", { event: "*", schema: "public", table: "role_permissions" }, () => load())
       .on("postgres_changes", { event: "*", schema: "public", table: "user_permission_overrides" }, () => load())
-      .on("postgres_changes", { event: "*", schema: "public", table: "tenant_users", filter: `user_id=eq.${session.user.id}` }, () => load())
+      .on("postgres_changes", { event: "*", schema: "public", table: "tenant_users", filter: `user_id=eq.${sessionUid}` }, () => load())
       .subscribe();
     return () => { supabase.removeChannel(ch); };
-  }, [session, load]);
+  }, [sessionUid, load]);
 
   const isOwner = tenantRole === "owner" || isSuperAdmin;
 
