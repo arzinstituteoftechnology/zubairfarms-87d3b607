@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { noteIfFinalizedDay } from "@/lib/closingLockToast";
 import { validateNonNegative } from "@/lib/formValidation";
-import { useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { EMPTY_LIST } from "@/lib/queryClient";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { useTranslation } from "react-i18next";
@@ -30,9 +31,6 @@ const Expenses = () => {
   const { expenseCategories } = useSettingsLists();
   const CATEGORIES = activeOnly(expenseCategories).map(c => c.name);
   const queryClient = useQueryClient();
-  const [rows, setRows] = useState<E[]>([]);
-  const [farms, setFarms] = useState<{ id: string; name: string }[]>([]);
-  const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState<any>(empty());
   const [editing, setEditing] = useState<E | null>(null);
@@ -40,17 +38,28 @@ const Expenses = () => {
   const { selectedDate, setSelectedDate } = useLedgerDate();
   const ledgerToday = format(new Date(), "yyyy-MM-dd");
 
-  const load = async (date = selectedDate) => {
-    setLoading(true);
-    setRows([]);
-    const [{ data, error }, fr] = await Promise.all([
-      supabase.from("expenses").select("*, farms(name)").eq("expense_date", date).order("created_at", { ascending: false }),
-      supabase.from("farms").select("id, name").is("deleted_at", null).order("name"),
-    ]);
-    if (error) toast.error(error.message); else setRows((data as any) ?? []);
-    setFarms((fr.data as any) ?? []); setLoading(false);
-  };
-  useEffect(() => { load(selectedDate); }, [selectedDate]);
+  const expensesQuery = useQuery({
+    queryKey: ["expenses", selectedDate],
+    placeholderData: keepPreviousData,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("expenses").select("*, farms(name)").eq("expense_date", selectedDate).order("created_at", { ascending: false });
+      if (error) throw error;
+      return ((data as any) ?? []) as E[];
+    },
+  });
+  const farmsQuery = useQuery({
+    queryKey: ["farms", "purchase-options"],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("farms").select("id, name").is("deleted_at", null).order("name");
+      if (error) throw error;
+      return (data as { id: string; name: string }[]) ?? [];
+    },
+  });
+  useEffect(() => { if (expensesQuery.error) toast.error(expensesQuery.error.message); }, [expensesQuery.error]);
+  const rows: E[] = expensesQuery.data ?? EMPTY_LIST;
+  const farms: { id: string; name: string }[] = farmsQuery.data ?? EMPTY_LIST;
+  const loading = expensesQuery.isLoading;
+  const load = (_date?: string) => queryClient.invalidateQueries();
 
   const save = async () => {
     if (!form.amount) return toast.error(t("expenses.amount_required"));
@@ -74,7 +83,6 @@ const Expenses = () => {
     setOpen(false);
     setEditing(null);
     setForm(empty(selectedDate));
-    setRows((current) => [freshRow as E, ...current.filter((r) => r.id !== freshRow.id)]);
     setSelectedDate(returnedDate);
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["expenses"], refetchType: "all" }),

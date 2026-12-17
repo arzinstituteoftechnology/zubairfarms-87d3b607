@@ -2,6 +2,8 @@ import { mergeCollections, sumActive, type CollectionRow } from "@/lib/recoverie
 import { noteIfFinalizedDay } from "@/lib/closingLockToast";
 import { Badge } from "@/components/ui/badge";
 import { useEffect, useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { EMPTY_LIST } from "@/lib/queryClient";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
@@ -61,9 +63,7 @@ const DailyRecovery = () => {
   const { user, tenant, role, isSuperAdmin } = useAuth();
   const canManage = isSuperAdmin || role === "admin";
   const canDelete = isSuperAdmin;
-  const [shops, setShops] = useState<Shop[]>([]);
-  const [rows, setRows] = useState<Recovery[]>([]);
-  const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState<Form>(emptyForm());
   const [filterDate, setFilterDate] = useState<string>(format(new Date(), "yyyy-MM-dd"));
@@ -71,10 +71,10 @@ const DailyRecovery = () => {
   const [rangeTo, setRangeTo] = useState("");
   const [reverseTarget, setReverseTarget] = useState<Recovery | null>(null);
   const [confirmDel, setConfirmDel] = useState<Recovery | null>(null);
-  const [ledgerPays, setLedgerPays] = useState<CollectionRow[]>([]);
 
-  const load = async () => {
-    setLoading(true);
+  const recoveryQuery = useQuery({
+    queryKey: ["daily-recovery", "list"],
+    queryFn: async () => {
     const [{ data: sh }, { data: rc }, { data: lp }] = await Promise.all([
       supabase.from("shops").select("id, name").is("deleted_at", null).order("name"),
       supabase.from("shop_recoveries").select("*").order("recovery_date", { ascending: false }).order("created_at", { ascending: false }),
@@ -82,13 +82,16 @@ const DailyRecovery = () => {
         .select("id, shop_id, entry_date, entry_type, amount, description, created_by, created_at, reversed_at, original_entry_id")
         .eq("entry_type", "manual_payment"),
     ]);
-    setShops((sh ?? []) as Shop[]);
-    setRows((rc ?? []) as Recovery[]);
     // Shop Ledger payments are part of the same collections source (see lib/recoveries).
-    setLedgerPays(mergeCollections([], lp ?? []));
-    setLoading(false);
-  };
-  useEffect(() => { load(); }, []);
+    return { shops: (sh ?? []) as Shop[], rows: (rc ?? []) as Recovery[], ledgerPays: mergeCollections([], lp ?? []) as CollectionRow[] };
+    },
+  });
+  const shops: Shop[] = recoveryQuery.data?.shops ?? EMPTY_LIST;
+  const rows: Recovery[] = recoveryQuery.data?.rows ?? EMPTY_LIST;
+  const ledgerPays: CollectionRow[] = recoveryQuery.data?.ledgerPays ?? EMPTY_LIST;
+  const loading = recoveryQuery.isLoading;
+  // After a change, refresh this list and every cached page that shows it.
+  const load = () => queryClient.invalidateQueries();
 
   const shopName = (id: string) => shops.find((s) => s.id === id)?.name ?? "—";
 

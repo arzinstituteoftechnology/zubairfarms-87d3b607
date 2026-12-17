@@ -3,6 +3,8 @@ import { validateNonNegative } from "@/lib/formValidation";
 import { noteIfFinalizedDay } from "@/lib/closingLockToast";
 import { LoadingValue } from "@/components/LoadingValue";
 import { useEffect, useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { EMPTY_LIST } from "@/lib/queryClient";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { useTranslation } from "react-i18next";
@@ -88,8 +90,7 @@ const ShopLedger = () => {
   const { t } = useTranslation();
   const { paymentMethods } = useSettingsLists();
   const activePMs = activeOnly(paymentMethods).filter(m => m.code !== "credit" && m.code !== "partial");
-  const [rows, setRows] = useState<Row[]>([]);
-  const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
   const [ledger, setLedger] = useState<Row | null>(null);
   const [entries, setEntries] = useState<LedgerEntry[]>([]);
   const [ledgerLoading, setLedgerLoading] = useState(false);
@@ -117,9 +118,9 @@ const ShopLedger = () => {
   const [confirmDel, setConfirmDel] = useState<LedgerEntry | null>(null);
   const [reverseEntry, setReverseEntry] = useState<LedgerEntry | null>(null);
 
-  const load = async () => {
-    setLoading(true);
-    setRows([]);
+  const summaryQuery = useQuery({
+    queryKey: ["shop-ledger", "summary"],
+    queryFn: async (): Promise<Row[]> => {
     const [{ data: shops }, { data: su }, { data: le }, { data: rc }] = await Promise.all([
       supabase.from("shops").select("id, name, phone, opening_balance").is("deleted_at", null).order("name"),
       supabase.from("supplies").select("shop_id, total_amount, reversed_at"),
@@ -165,7 +166,7 @@ const ShopLedger = () => {
           payMap[sid] = (payMap[sid] ?? 0) + amt; break;
       }
     });
-    setRows((shops ?? []).map((s: any) => {
+    return (shops ?? []).map((s: any) => {
       const opening = openingOverride[s.id] !== undefined
         ? openingOverride[s.id]
         : (openingReversed[s.id] ? 0 : Number(s.opening_balance ?? 0));
@@ -173,10 +174,13 @@ const ShopLedger = () => {
       const paid = payMap[s.id] ?? 0;
       const adj = adjMap[s.id] ?? 0;
       return { id: s.id, name: s.name, phone: s.phone, opening_balance: opening, supplied, paid, balance: opening + supplied - paid + adj };
-    }));
-    setLoading(false);
-  };
-  useEffect(() => { load(); }, []);
+    });
+    },
+  });
+  const rows: Row[] = summaryQuery.data ?? EMPTY_LIST;
+  const loading = summaryQuery.isLoading;
+  // After a change, refresh this list and every cached page that shows it.
+  const load = () => queryClient.invalidateQueries();
 
   // Keep the opened ledger dialog's summary in sync with the freshly recalculated
   // row totals after any Add/Edit/Delete/Reverse operation.

@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { EMPTY_LIST } from "@/lib/queryClient";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { useTranslation } from "react-i18next";
@@ -19,20 +21,25 @@ const empty: Partial<Farm> = { name: "", contact_person: "", phone: "", address:
 const Farms = () => {
   const { role, user, tenant } = useAuth();
   const { t } = useTranslation();
-  const [rows, setRows] = useState<Farm[]>([]);
-  const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState<Partial<Farm>>(empty);
   const [editing, setEditing] = useState<Farm | null>(null);
   const [delTarget, setDelTarget] = useState<Farm | null>(null);
 
-  const load = async () => {
-    setLoading(true);
-    const { data, error } = await supabase.from("farms").select("*").is("deleted_at", null).order("created_at", { ascending: false });
-    if (error) toast.error(error.message); else setRows(data as any);
-    setLoading(false);
-  };
-  useEffect(() => { load(); }, []);
+  const listQuery = useQuery({
+    queryKey: ["farms", "list"],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("farms").select("*").is("deleted_at", null).order("created_at", { ascending: false });
+      if (error) throw error;
+      return (data ?? []) as any as Farm[];
+    },
+  });
+  useEffect(() => { if (listQuery.error) toast.error(listQuery.error.message); }, [listQuery.error]);
+  const rows: Farm[] = listQuery.data ?? EMPTY_LIST;
+  const loading = listQuery.isLoading;
+  // After a change, refresh this list and every cached page that shows it.
+  const load = () => queryClient.invalidateQueries();
 
   const onAdd = () => { setEditing(null); setForm(empty); setOpen(true); };
   const onEdit = (f: Farm) => { setEditing(f); setForm(f); setOpen(true); };

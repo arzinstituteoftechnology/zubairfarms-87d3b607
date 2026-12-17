@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { EMPTY_LIST } from "@/lib/queryClient";
 import { validateNonNegative } from "@/lib/formValidation";
 import { noteIfFinalizedDay } from "@/lib/closingLockToast";
 import { LoadingValue } from "@/components/LoadingValue";
@@ -103,8 +105,7 @@ const Suppliers = () => {
   const canManage = isSuperAdmin || role === "admin";
   const canDelete = isSuperAdmin;
   const { t } = useTranslation();
-  const [rows, setRows] = useState<Row[]>([]);
-  const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
   const [ledger, setLedger] = useState<Row | null>(null);
   const [entries, setEntries] = useState<LedgerEntry[]>([]);
   const [ledgerLoading, setLedgerLoading] = useState(false);
@@ -126,9 +127,9 @@ const Suppliers = () => {
   const [reverseEntry, setReverseEntry] = useState<LedgerEntry | null>(null);
   const [confirmDel, setConfirmDel] = useState<LedgerEntry | null>(null);
 
-  const load = async () => {
-    setLoading(true);
-    setRows([]);
+  const summaryQuery = useQuery({
+    queryKey: ["suppliers-ledger", "summary"],
+    queryFn: async (): Promise<Row[]> => {
     // Use the shared chronological ledger calculator so summary cards match
     // the ledger dialog, print, exports, and dashboard exactly. Reversed
     // originals and reversal audit entries are excluded from active totals.
@@ -141,7 +142,7 @@ const Suppliers = () => {
     const balances = computeSupplierBalances(farms as any, pu as any, pa as any, le as any);
     const byId: Record<string, typeof balances[number]> = {};
     balances.forEach((b) => (byId[b.id] = b));
-    setRows((farms ?? []).map((f: any) => {
+    return (farms ?? []).map((f: any) => {
       const b = byId[f.id];
       return {
         id: f.id, name: f.name, phone: f.phone,
@@ -151,10 +152,13 @@ const Suppliers = () => {
         balance: b?.balance ?? 0,
         reversedGross: b?.reversedGross,
       };
-    }));
-    setLoading(false);
-  };
-  useEffect(() => { load(); }, [selectedDate]);
+    });
+    },
+  });
+  const rows: Row[] = summaryQuery.data ?? EMPTY_LIST;
+  const loading = summaryQuery.isLoading;
+  // After a change, refresh this list and every cached page that shows it.
+  const load = () => queryClient.invalidateQueries();
 
   // Keep the open ledger dialog's summary in sync with the freshly recalculated
   // row totals after any add/edit/delete/reverse operation.

@@ -1,5 +1,7 @@
 import { fetchCollections } from "@/lib/recoveries";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { EMPTY_LIST } from "@/lib/queryClient";
 import { useNavigate } from "react-router-dom";
 import { format, subDays, startOfWeek, startOfMonth } from "date-fns";
 import { supabase } from "@/integrations/supabase/client";
@@ -142,18 +144,14 @@ function Kpi({ icon: Icon, label, value, tone = "default", sub }: any) {
   );
 }
 
+const EMPTY_KPIS: HealthKpis = { receivable: 0, payable: 0, nwc: 0, totalRecovery: 0, totalSupplyValue: 0, collectionPct: 0 };
+
 export function FinancialHealthSection({ asOf }: { asOf: string }) {
   const navigate = useNavigate();
   const [period, setPeriod] = useState<Period>("month");
   const [customFrom, setCustomFrom] = useState(format(subDays(new Date(asOf), 29), "yyyy-MM-dd"));
   const [customTo, setCustomTo] = useState(asOf);
-  const [loading, setLoading] = useState(true);
-  const [kpis, setKpis] = useState<HealthKpis>({ receivable: 0, payable: 0, nwc: 0, totalRecovery: 0, totalSupplyValue: 0, collectionPct: 0 });
-  const [topShops, setTopShops] = useState<TopShop[]>([]);
-  const [topFarms, setTopFarms] = useState<TopFarm[]>([]);
-  const [chart, setChart] = useState<ChartPoint[]>([]);
-  const [trend30, setTrend30] = useState<TrendPoint[]>([]);
-  const [lastUpdated, setLastUpdated] = useState<Date>(new Date());
+  const queryClient = useQueryClient();
   const [expanded, setExpanded] = useState<boolean>(() => {
     if (typeof window === "undefined") return true;
     const saved = window.localStorage.getItem("fin-health-expanded");
@@ -178,8 +176,17 @@ export function FinancialHealthSection({ asOf }: { asOf: string }) {
     return { start, end };
   }, [period, asOf, customFrom, customTo]);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  // Cached per period: a revisit shows the last figures at once and refreshes in the background.
+  const healthQuery = useQuery({
+    queryKey: ["dashboard", "financial-health", range.start, range.end],
+    placeholderData: keepPreviousData,
+    queryFn: async () => {
+    const out = { kpis: EMPTY_KPIS, topShops: [] as TopShop[], topFarms: [] as TopFarm[], chart: [] as ChartPoint[], trend30: [] as TrendPoint[] };
+    const setKpis = (v: HealthKpis) => { out.kpis = v; };
+    const setTopShops = (v: TopShop[]) => { out.topShops = v; };
+    const setTopFarms = (v: TopFarm[]) => { out.topFarms = v; };
+    const setChart = (v: ChartPoint[]) => { out.chart = v; };
+    const setTrend30 = (v: TrendPoint[]) => { out.trend30 = v; };
     const end = range.end;
     const start = range.start;
 
@@ -295,11 +302,17 @@ export function FinancialHealthSection({ asOf }: { asOf: string }) {
     }
     setTrend30(trendPoints);
 
-    setLoading(false);
-    setLastUpdated(new Date());
-  }, [range.start, range.end]);
-
-  useEffect(() => { load(); }, [load]);
+    return out;
+    },
+  });
+  const kpis: HealthKpis = healthQuery.data?.kpis ?? EMPTY_KPIS;
+  const topShops: TopShop[] = healthQuery.data?.topShops ?? EMPTY_LIST;
+  const topFarms: TopFarm[] = healthQuery.data?.topFarms ?? EMPTY_LIST;
+  const chart: ChartPoint[] = healthQuery.data?.chart ?? EMPTY_LIST;
+  const trend30: TrendPoint[] = healthQuery.data?.trend30 ?? EMPTY_LIST;
+  const loading = healthQuery.isLoading;
+  const lastUpdated = useMemo(() => new Date(healthQuery.dataUpdatedAt || Date.now()), [healthQuery.dataUpdatedAt]);
+  const load = useCallback(() => { queryClient.invalidateQueries({ queryKey: ["dashboard", "financial-health"] }); }, [queryClient]);
 
   // Realtime — refresh on the affected KPIs only
   useEffect(() => {

@@ -1,6 +1,8 @@
 import { fetchCollections } from "@/lib/recoveries";
 import { fetchPosSales, posProfitLines, posTotals } from "@/lib/posSales";
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { EMPTY_LIST } from "@/lib/queryClient";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useTranslation } from "react-i18next";
@@ -90,12 +92,8 @@ const KpiCard = ({ icon: Icon, label, value, sub, tone = "default", onClick }: a
 const Dashboard = () => {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const [kpi, setKpi] = useState<KPI>(emptyKpi);
   const [receivableOpen, setReceivableOpen] = useState(false);
-  const [reconcile, setReconcile] = useState<{ ok: boolean; delta: number } | null>(null);
-  const [chart, setChart] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadedOnce, setLoadedOnce] = useState(false);
+  const queryClient = useQueryClient();
   const { selectedDate, setSelectedDate, today: currentDate, isToday } = useLedgerDate();
   const { customers_module_enabled: customersEnabled } = useModuleFlags();
   const { adjustmentReasons } = useSettingsLists();
@@ -103,8 +101,11 @@ const Dashboard = () => {
     ? activeOnly(adjustmentReasons).map(r => ({ value: r.code, label: r.name }))
     : DEFAULT_REASONS);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  // Cached per date: a revisit shows the last figures at once and refreshes in the background.
+  const dashQuery = useQuery({
+    queryKey: ["dashboard", "kpis", selectedDate],
+    placeholderData: keepPreviousData,
+    queryFn: async () => {
       const today = selectedDate;
       const last7 = format(subDays(new Date(selectedDate), 6), "yyyy-MM-dd");
 
@@ -184,7 +185,7 @@ const Dashboard = () => {
       const receivableFromShops = totalReceivableFromShops(shopBalances);
       // Reconciliation: sum of positive balances should equal the KPI value.
       const sumPositive = shopBalances.reduce((a, b) => a + Math.max(0, b.balance), 0);
-      setReconcile({ ok: Math.abs(sumPositive - receivableFromShops) < 0.01, delta: sumPositive - receivableFromShops });
+      const reconcile = { ok: Math.abs(sumPositive - receivableFromShops) < 0.01, delta: sumPositive - receivableFromShops };
       const weekStart = format(startOfWeek(new Date(selectedDate), { weekStartsOn: 1 }), "yyyy-MM-dd");
       const monthStart = format(startOfMonth(new Date(selectedDate)), "yyyy-MM-dd");
       // One shared source: Daily Recovery entries + Shop Ledger payments.
@@ -361,7 +362,7 @@ const Dashboard = () => {
       });
       const inventoryLossToday = Object.values(breakdownToday).reduce((a, v) => a + v, 0);
 
-      setKpi({ purchaseKg, purchaseAmt, supplyKg, supplyAmt, stockKg, profit, grossProfit, generalExpense, deliveryExpense, finalizedShortageCost, finalizedSurplusCredit, closingStatus, expectedClosingKg, physicalClosingKg, shortageKg, surplusKg, shortageCostAll, surplusEstValue, hasActivityWithoutClosing, closingCount: closingRows.length, payableToFarms, receivableFromCustomers, receivableFromShops, recoveryToday, recoveryWeek, recoveryMonth, mortalityToday, mortalityWeek, mortalityMonth, mortalityCost, inventoryLossToday, breakdownToday, breakdownWeek, breakdownMonth, posCount: pos.count, posTotal: pos.total, posPaid: pos.paid, posDue: pos.due, posKg: pos.kg });
+      const kpi: KPI = ({ purchaseKg, purchaseAmt, supplyKg, supplyAmt, stockKg, profit, grossProfit, generalExpense, deliveryExpense, finalizedShortageCost, finalizedSurplusCredit, closingStatus, expectedClosingKg, physicalClosingKg, shortageKg, surplusKg, shortageCostAll, surplusEstValue, hasActivityWithoutClosing, closingCount: closingRows.length, payableToFarms, receivableFromCustomers, receivableFromShops, recoveryToday, recoveryWeek, recoveryMonth, mortalityToday, mortalityWeek, mortalityMonth, mortalityCost, inventoryLossToday, breakdownToday, breakdownWeek, breakdownMonth, posCount: pos.count, posTotal: pos.total, posPaid: pos.paid, posDue: pos.due, posKg: pos.kg });
 
       // 7-day chart ending at selected date
       const days: any[] = [];
@@ -372,13 +373,15 @@ const Dashboard = () => {
         const supplied = (s ?? []).filter((x: any) => x.supply_date === d).reduce((a, x: any) => a + Number(x.weight_kg), 0);
         days.push({ day: format(dayDate, "EEE"), purchased, supplied });
       }
-      setChart(days);
-
-      setLoading(false);
-      setLoadedOnce(true);
-  }, [selectedDate]);
-
-  useEffect(() => { setKpi(emptyKpi); setChart([]); load(); }, [load]);
+      return { kpi, chart: days, reconcile };
+    },
+  });
+  const kpi: KPI = dashQuery.data?.kpi ?? emptyKpi;
+  const chart: any[] = dashQuery.data?.chart ?? EMPTY_LIST;
+  const reconcile = dashQuery.data?.reconcile ?? null;
+  const loadedOnce = !!dashQuery.data;
+  const loading = !loadedOnce;
+  const load = useCallback(() => { queryClient.invalidateQueries({ queryKey: ["dashboard"] }); }, [queryClient]);
 
   // Realtime — recompute whenever anything that feeds the dashboard changes
   // (purchases, supplies, adjustments, closings, recoveries). This ensures
@@ -402,7 +405,7 @@ const Dashboard = () => {
 
   return (
     <KpiLoadingCtx.Provider value={!loadedOnce}>
-    <div className="space-y-6">
+    <div className={`space-y-6 transition-opacity ${dashQuery.isPlaceholderData ? "opacity-60" : ""}`}>
       <SeoHead
         title="Dashboard — Zubair MeatFlow"
         description="Overview of purchases, supplies, stock, recovery and profit across your MeatFlow operation."

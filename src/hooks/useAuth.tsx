@@ -1,3 +1,4 @@
+import { queryClient } from "@/lib/queryClient";
 import { createContext, useContext, useEffect, useState, ReactNode } from "react";
 import { Session, User } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
@@ -102,7 +103,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   };
 
   useEffect(() => {
+    let lastUserId: string | null | undefined;
     const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
+      // Cached page data belongs to one account: drop it when the user changes.
+      const uid = s?.user?.id ?? null;
+      if (lastUserId !== undefined && lastUserId !== uid) queryClient.clear();
+      lastUserId = uid;
       setSession(s);
       if (s?.user) {
         setLoading(true);

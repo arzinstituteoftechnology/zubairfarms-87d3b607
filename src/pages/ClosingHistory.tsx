@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { EMPTY_LIST } from "@/lib/queryClient";
 import { supabase } from "@/integrations/supabase/client";
 import { valueClosingVariance } from "@/lib/closingVariance";
 import { fetchClosingCostRates, rateKey } from "@/lib/closingCostRate";
@@ -65,9 +67,7 @@ const ClosingHistory = () => {
   const [to, setTo] = useState(today);
   const [meatType, setMeatType] = useState<string>("all");
   const [varianceFilter, setVarianceFilter] = useState<string>("all"); // all|balanced|shortage|surplus|reversed
-  const [rows, setRows] = useState<Row[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [reloadKey, setReloadKey] = useState(0);
+  const queryClient = useQueryClient();
   const [target, setTarget] = useState<Row | null>(null);
   const { isOwner, can } = usePermissions();
   const { isSuperAdmin } = useAuth();
@@ -82,9 +82,10 @@ const ClosingHistory = () => {
       });
   }, [today]);
 
-  useEffect(() => {
-    (async () => {
-      setLoading(true);
+  const historyQuery = useQuery({
+    queryKey: ["closing-history", from, to, meatType, varianceFilter],
+    placeholderData: keepPreviousData,
+    queryFn: async () => {
       let q = supabase
         .from("stock_closings")
         .select("id, closing_date, meat_type, opening_stock, system_stock, physical_stock, difference, reason, created_by, created_at, variance_type, status, reversed_at, reversed_by, reversal_reason, mortality_weight, positive_adjustments_kg, negative_adjustments_kg, expected_closing_stock, variance_weight, shortage_cost, finalized_at, finalized_by, tenant_id")
@@ -122,9 +123,11 @@ const ClosingHistory = () => {
         r.surplus_value = val.surplusCredit;
         if (r.status === "finalized") r.shortage_cost = val.shortageCost;
       });
-      setRows(list); setLoading(false);
-    })();
-  }, [from, to, meatType, varianceFilter, reloadKey]);
+      return list;
+    },
+  });
+  const rows: Row[] = historyQuery.data ?? EMPTY_LIST;
+  const loading = historyQuery.isLoading;
 
   const totals = useMemo(() => {
     // Reversed closings are audit-only: they never count in totals.
@@ -292,7 +295,7 @@ const ClosingHistory = () => {
           if (error) { toast.error(error.message); return; }
           toast.success("Closing reversed — it is a draft again and that day's records can be edited.");
           setTarget(null);
-          setReloadKey((k) => k + 1);
+          queryClient.invalidateQueries();
         }}
       />
     </div>

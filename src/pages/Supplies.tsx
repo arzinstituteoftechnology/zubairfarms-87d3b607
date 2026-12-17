@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { useTranslation } from "react-i18next";
@@ -67,7 +67,7 @@ const Supplies = () => {
       if (error) throw error;
       return (data as Row[]) ?? [];
     },
-    placeholderData: [],
+    placeholderData: keepPreviousData,
   });
 
   const shopsQuery = useQuery({
@@ -77,7 +77,6 @@ const Supplies = () => {
       if (error) throw error;
       return (data as { id: string; name: string }[]) ?? [];
     },
-    placeholderData: [],
   });
 
   useEffect(() => {
@@ -94,7 +93,7 @@ const Supplies = () => {
 
   const rows = suppliesQuery.data ?? [];
   const shops = shopsQuery.data ?? [];
-  const loading = suppliesQuery.isPending || suppliesQuery.isFetching;
+  const loading = suppliesQuery.isLoading;
 
   // Auto-fill cost_per_kg from latest purchase of same meat type
   useEffect(() => {

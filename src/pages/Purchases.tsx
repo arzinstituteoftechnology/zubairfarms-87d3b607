@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { useTranslation } from "react-i18next";
@@ -74,7 +74,7 @@ const Purchases = () => {
       if (error) throw error;
       return (data as Row[]) ?? [];
     },
-    placeholderData: [],
+    placeholderData: keepPreviousData,
   });
 
   const farmsQuery = useQuery({
@@ -84,7 +84,6 @@ const Purchases = () => {
       if (error) throw error;
       return (data as { id: string; name: string }[]) ?? [];
     },
-    placeholderData: [],
   });
 
   useEffect(() => {
@@ -101,7 +100,7 @@ const Purchases = () => {
 
   const rows = purchasesQuery.data ?? [];
   const farms = farmsQuery.data ?? [];
-  const loading = purchasesQuery.isPending || purchasesQuery.isFetching;
+  const loading = purchasesQuery.isLoading;
 
   const save = async () => {
     if (!form.farm_id || !form.weight_kg || !form.rate_per_kg) return toast.error(t("purchases.required"));
