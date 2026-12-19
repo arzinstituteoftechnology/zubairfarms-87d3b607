@@ -1,5 +1,4 @@
 import { supabase } from "@/integrations/supabase/client";
-import type { SupplyProfitLine } from "@/lib/profit";
 
 /** Money rounding to 2 dp without float artifacts (e.g. 333.3299865722656). */
 export const money2 = (n: number) => Math.round((Number(n) || 0) * 100 + Number.EPSILON) / 100;
@@ -13,25 +12,8 @@ export type PosSaleRow = {
   pos_sale_items?: PosItemRow[];
 };
 
-/** Active (not voided) sales only. */
-export const activeSales = (rows: PosSaleRow[] | null | undefined) => (rows ?? []).filter((s) => !s.voided_at);
-
-/**
- * POS sales as profit lines in the same shape as supply lines, so the shared
- * net-profit formula treats them identically: weight × (final_rate − cost).
- * An invoice discount is a negative revenue line with no cost.
- */
-export const posProfitLines = (rows: PosSaleRow[] | null | undefined): SupplyProfitLine[] => {
-  const out: SupplyProfitLine[] = [];
-  for (const s of activeSales(rows)) {
-    for (const it of s.pos_sale_items ?? []) {
-      out.push({ weight_kg: Number(it.weight_kg), rate_per_kg: Number(it.final_rate), cost_per_kg: Number(it.cost_per_kg ?? 0) });
-    }
-    const d = Number(s.discount) || 0;
-    if (d) out.push({ weight_kg: 1, rate_per_kg: -d, cost_per_kg: 0 });
-  }
-  return out;
-};
+export { activeSales, posProfitLines } from "../../supabase/functions/_shared/report-calculations/posProfit.ts";
+import { activeSales } from "../../supabase/functions/_shared/report-calculations/posProfit.ts";
 
 export const posTotals = (rows: PosSaleRow[] | null | undefined) => {
   const a = activeSales(rows);
