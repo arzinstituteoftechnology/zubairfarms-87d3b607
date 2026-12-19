@@ -19,7 +19,7 @@ import { useModuleFlags } from "@/hooks/useModuleFlags";
 import { PermissionsProvider, usePermissions, ROUTE_MODULE } from "@/hooks/usePermissions";
 import { RequirePermission } from "@/components/RequirePermission";
 import { useLocation } from "react-router-dom";
-import { UsersRound, Activity, DatabaseBackup, ShieldCheck, HeartPulse, MessageSquare } from "lucide-react";
+import { UsersRound, Activity, DatabaseBackup, ShieldCheck, HeartPulse, Mail } from "lucide-react";
 
 const navItems = [
   { to: "/", key: "dashboard", icon: LayoutDashboard, end: true },
@@ -155,7 +155,7 @@ const SidebarContent = ({ role, onSignOut, customersEnabled, onNavigate }: { rol
       )}
       {isOwner && (
         <NavLink
-          to="/settings/sms-notifications"
+          to="/settings/email-notifications"
           onClick={onNavigate}
           className={({ isActive }) => cn(
             "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors min-h-[44px]",
@@ -163,7 +163,7 @@ const SidebarContent = ({ role, onSignOut, customersEnabled, onNavigate }: { rol
               : "text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
           )}
         >
-          <MessageSquare className="h-4 w-4" /> SMS Notifications
+          <Mail className="h-4 w-4" /> Email Notifications
         </NavLink>
       )}
     </nav>
