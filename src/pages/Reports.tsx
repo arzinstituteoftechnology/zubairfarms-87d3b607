@@ -44,7 +44,7 @@ type Filters = {
 
 type Column = { label: string; key: string; align?: "left" | "right" | "center"; format?: "kg" | "money" | "int"; width?: string };
 type Kpi = { label: string; value: string; icon?: any; tone?: string };
-type ReportResult = { rows: any[]; columns: Column[]; totals: { label: string; value: string }[]; kpis: Kpi[] };
+type ReportResult = { rows: any[]; columns: Column[]; totals: { label: string; value: string }[]; kpis: Kpi[]; profitSummary?: { line: string; amount: number }[] };
 
 type ReportDef = {
   id: string;
@@ -920,9 +920,9 @@ const loaders: Record<string, ReportDef["load"]> = {
     };
   },
 
-  profit_recon: async (f) => {
+  profit_recon: async (f, o) => {
     const [{ data: sup }, { data: exp }, { data: del }, { data: sc }] = await Promise.all([
-      supabase.from("supplies").select("weight_kg, rate_per_kg, cost_per_kg, supply_date, reversed_at")
+      supabase.from("supplies").select("weight_kg, rate_per_kg, cost_per_kg, supply_date, reversed_at, meat_type, shop_id, total_amount")
         .gte("supply_date", f.from).lte("supply_date", f.to).is("reversed_at", null),
       supabase.from("expenses").select("amount, expense_date")
         .gte("expense_date", f.from).lte("expense_date", f.to),
@@ -959,12 +959,35 @@ const loaders: Record<string, ReportDef["load"]> = {
       { line: "+ Finalized Surplus Credit", formula: "Σ surplus kg × actual cost rate", amount: bd.finalizedSurplusCredit },
       { line: "= Net Profit",              formula: "Gross − Gen − Del − Shortage + Surplus", amount: bd.netProfit },
     ];
+    const saleDetails = (sup ?? []).map((s: any) => ({
+      date: s.supply_date, party: o.shopMap.get(s.shop_id) ?? "—", source: "Supply",
+      meat: s.meat_type, weight: s.weight_kg, rate: s.rate_per_kg, cost: s.cost_per_kg,
+      total: s.total_amount, profit: round2(num(s.weight_kg) * (num(s.rate_per_kg) - num(s.cost_per_kg))), status: "Active",
+    }));
+    for (const sale of posRows.filter((s) => !s.voided_at)) {
+      for (const item of sale.pos_sale_items ?? []) {
+        saleDetails.push({ date: sale.sale_date, party: `POS #${sale.invoice_no}`, source: "POS",
+          meat: item.meat_type, weight: item.weight_kg, rate: item.final_rate, cost: item.cost_per_kg,
+          total: item.line_total, profit: round2(num(item.weight_kg) * (num(item.final_rate) - num(item.cost_per_kg))), status: "Active" });
+      }
+      if (num(sale.discount)) saleDetails.push({ date: sale.sale_date, party: `POS #${sale.invoice_no}`, source: "POS Discount",
+        meat: "—", weight: null, rate: null, cost: null, total: -num(sale.discount), profit: -num(sale.discount), status: "Active" });
+    }
+    saleDetails.sort((a, b) => b.date.localeCompare(a.date));
     return {
-      rows,
+      rows: saleDetails,
+      profitSummary: rows.map(({ line, amount }) => ({ line: line.trim(), amount })),
       columns: [
-        { label: "Line", key: "line" },
-        { label: "Formula", key: "formula" },
-        { label: "Amount", key: "amount", format: "money", align: "right" },
+        { label: "Date", key: "date" },
+        { label: "Shop / Invoice", key: "party" },
+        { label: "Source", key: "source" },
+        { label: "Meat", key: "meat" },
+        { label: "Weight", key: "weight", format: "kg", align: "right" },
+        { label: "Rate", key: "rate", format: "money", align: "right" },
+        { label: "Cost", key: "cost", format: "money", align: "right" },
+        { label: "Total", key: "total", format: "money", align: "right" },
+        { label: "Profit", key: "profit", format: "money", align: "right" },
+        { label: "Status", key: "status" },
       ],
       totals: [
         { label: "Gross Profit", value: fmtMoney(bd.grossProfit) },
@@ -1111,7 +1134,7 @@ const REPORTS: ReportDef[] = [
   { id: "closing_history", label: "Closing History Report",  icon: History,         supports: { meat: true },                          load: loaders.closing_history },
   { id: "mortality",       label: "Mortality Register",      icon: Skull,           supports: { meat: true, farm: true, shop: true, user: true }, load: loaders.mortality },
   { id: "inventory_loss",  label: "Inventory Loss Report",   icon: PackageMinus,    supports: { meat: true, farm: true, shop: true, user: true }, load: loaders.inventory_loss },
-  { id: "profit_recon",    label: "Profit Reconciliation",   icon: Calculator,      supports: {},                                      load: loaders.profit_recon },
+  { id: "profit_recon",    label: "Total Profit Report",   icon: Calculator,      supports: {},                                      load: loaders.profit_recon },
   { id: "payable_receivable", label: "Payable & Receivable", icon: Wallet,          supports: {},                                      load: loaders.payable_receivable },
   { id: "reversal_audit",  label: "Reversal & Audit",        icon: RotateCcw,       supports: { user: true },                          load: loaders.reversal_audit },
   { id: "dashboard",       label: "Dashboard Summary",       icon: LayoutDashboard, supports: {},                                      load: loaders.dashboard },
@@ -1220,16 +1243,21 @@ const Reports = () => {
         align: c.align,
         value: (r: any) => fmt(r[c.key], c.format),
       })),
-      rows: result.rows,
+      rows: exportRows(),
       totals: result.totals,
       orientation: result.columns.length > 6 ? "landscape" : "portrait",
     });
   };
 
+  const exportRows = () => result ? [
+    ...result.rows,
+    ...(result.profitSummary ?? []).map((s) => ({ party: s.line, profit: s.amount })),
+  ] : [];
+
   const doExcel = () => {
     if (!result) return;
     const h = headerLines();
-    const data = result.rows.map((r) => {
+    const data = exportRows().map((r) => {
       const o: any = {};
       result.columns.forEach((c) => { o[c.label] = c.format ? fmt(r[c.key], c.format).replace(/[^\d.\-]/g, "") : (r[c.key] ?? ""); });
       return o;
@@ -1263,7 +1291,7 @@ const Reports = () => {
     autoTable(pdf, {
       startY: y + 3,
       head: [result.columns.map((c) => c.label)],
-      body: result.rows.map((r) => result.columns.map((c) => fmt(r[c.key], c.format))),
+      body: exportRows().map((r) => result.columns.map((c) => fmt(r[c.key], c.format))),
       styles: { fontSize: 8 },
       headStyles: { fillColor: [40, 40, 40] },
       didDrawPage: (data) => {
@@ -1438,6 +1466,12 @@ const Reports = () => {
 
       {/* Table */}
       <Card className="p-4">
+        {result?.profitSummary && (
+          <div className="mb-4">
+            <h2 className="text-lg font-semibold">Total Profit Report</h2>
+            <p className="text-sm text-muted-foreground">{filters.from} — {filters.to} · Supplies and active POS sales · Amounts in PKR</p>
+          </div>
+        )}
         <div className="rounded-md border overflow-x-auto">
           <Table>
             <TableHeader>
@@ -1466,7 +1500,20 @@ const Reports = () => {
             </TableBody>
           </Table>
         </div>
-        {result && result.totals.length > 0 && result.rows.length > 0 && (
+        {result?.profitSummary && (
+          <section aria-label="Profit summary" className="mt-6 border-t pt-4">
+            <h3 className="mb-3 font-semibold">Profit Summary</h3>
+            <div className="ml-auto max-w-xl divide-y rounded-md border">
+              {result.profitSummary.map((s, i) => (
+                <div key={s.line} className={`flex items-center justify-between gap-4 px-4 py-3 text-sm ${i === result.profitSummary!.length - 1 ? "bg-primary/10 font-bold text-base" : ""}`}>
+                  <span>{s.line.replace(/^= /, "")}</span>
+                  <span className="whitespace-nowrap tabular-nums">{fmtMoney(s.amount)}</span>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+        {result && !result.profitSummary && result.totals.length > 0 && result.rows.length > 0 && (
           <div className="mt-4 pt-4 border-t flex flex-wrap gap-x-8 gap-y-2 justify-end">
             {result.totals.map((t, i) => (
               <div key={i} className="text-sm">
