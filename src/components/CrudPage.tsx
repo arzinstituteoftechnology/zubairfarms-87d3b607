@@ -14,13 +14,14 @@ interface Props<T> {
   onAdd?: () => void;
   addLabel?: string;
   searchKeys: (keyof T)[];
+  matchesSearch?: (row: T, query: string) => boolean;
   loading?: boolean;
   pageSize?: number;
   emptyHint?: string;
 }
 
 export function CrudPage<T extends Record<string, any>>({
-  title, subtitle, rows, columns, onAdd, addLabel, searchKeys, loading, pageSize = 10, emptyHint,
+  title, subtitle, rows, columns, onAdd, addLabel, searchKeys, matchesSearch, loading, pageSize = 10, emptyHint,
 }: Props<T>) {
   const { t } = useTranslation();
   const [q, setQ] = useState("");
@@ -28,6 +29,7 @@ export function CrudPage<T extends Record<string, any>>({
 
   const filtered = rows.filter((r) => {
     if (!q) return true;
+    if (matchesSearch) return matchesSearch(r, q);
     const needle = q.toLowerCase();
     return searchKeys.some((k) => String(r[k] ?? "").toLowerCase().includes(needle));
   });

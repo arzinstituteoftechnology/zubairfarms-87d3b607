@@ -21,11 +21,12 @@ import { useSettingsLists, activeOnly } from "@/hooks/useSettingsLists";
 import { format } from "date-fns";
 import { useLedgerDate } from "@/hooks/useLedgerDate";
 import { printReport } from "@/lib/printReport";
+import { matchesSupplySearch } from "@/lib/supplySearch";
 
 type Row = {
   id: string; reversed_at?: string | null; shop_id: string; meat_type: string; weight_kg: number; rate_per_kg: number;
   cost_per_kg: number; total_amount: number; supply_date: string; notes: string | null;
-  shops?: { name: string } | null;
+  shops?: { name: string; phone?: string | null } | null;
 };
 type SupplyForm = {
   shop_id: string; meat_type: string; weight_kg: string; rate_per_kg: string; cost_per_kg: string;
@@ -61,7 +62,7 @@ const Supplies = () => {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("supplies")
-        .select("*, shops(name)")
+        .select("*, shops(name, phone)")
         .eq("supply_date", filterDate)
         .order("created_at", { ascending: false });
       if (error) throw error;
@@ -128,7 +129,7 @@ const Supplies = () => {
     const { data, error } = await op.select("*").maybeSingle();
     if (error) return toast.error(error.message);
     if (!data) return toast.error("Save failed: no row returned (permission or RLS).");
-    const { data: freshRow, error: freshError } = await supabase.from("supplies").select("*, shops(name)").eq("id", data.id).maybeSingle();
+    const { data: freshRow, error: freshError } = await supabase.from("supplies").select("*, shops(name, phone)").eq("id", data.id).maybeSingle();
     if (freshError) return toast.error(`Saved but reload failed: ${freshError.message}`);
     if (!freshRow) return toast.error("Save failed: updated row could not be reloaded from database.");
     const returnedDate = freshRow.supply_date;
@@ -161,7 +162,7 @@ const Supplies = () => {
   };
 
   const openEdit = async (rowId: string) => {
-    const { data, error } = await supabase.from("supplies").select("*, shops(name)").eq("id", rowId).maybeSingle();
+    const { data, error } = await supabase.from("supplies").select("*, shops(name, phone)").eq("id", rowId).maybeSingle();
     if (error || !data) return toast.error(error?.message ?? "Failed to load record");
     const r = data as Row;
     setEditing(r);
@@ -181,6 +182,7 @@ const Supplies = () => {
         subtitle={t("supplies.subtitle")}
         rows={rows} loading={loading}
         searchKeys={["meat_type"]}
+        matchesSearch={matchesSupplySearch}
         onAdd={() => { setEditing(null); setForm({ ...emptyForm(), supply_date: filterDate }); setOpen(true); }}
         addLabel={t("supplies.add")}
         columns={[
