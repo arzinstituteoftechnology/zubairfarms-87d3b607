@@ -3,6 +3,7 @@ import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors';
 import { z } from 'npm:zod@3';
 import { sendTemplateEmail } from '../_shared/transactional-email-templates/send-email.ts';
 import { buildBusinessReport, canSendBusinessReport } from './report.ts';
+import { createBusinessReportPdf } from './pdf.ts';
 
 const schema = z.object({
   tenant_id: z.string().uuid(),
@@ -63,6 +64,7 @@ Deno.serve(async req => {
     // Recipient is always the verified caller, never a browser-supplied address.
     const result = await sendTemplateEmail('daily-business-report', user.email, {
       templateData: report, idempotencyKey: `daily-business-report-${tenant.id}-${body.date}-${user.id}-${body.event_id}`,
+      attachments: [{ filename: `daily-business-report-${body.date}.pdf`, content: createBusinessReportPdf(report), content_type: 'application/pdf' }],
     });
     return json({ ...result, date: body.date, companyName: tenant.company_name, saleRows: report.sales.length });
   } catch (error) {

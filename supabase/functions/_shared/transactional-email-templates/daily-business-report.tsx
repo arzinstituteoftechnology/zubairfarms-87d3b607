@@ -19,6 +19,7 @@ const Email = ({ companyName = 'Your business', date = '', generatedAt, sales = 
         <Heading style={{ color: '#a02222', fontSize: '24px' }}>Daily Business Report</Heading>
         <Text>{companyName} · {date} · Pakistan time</Text>
         <Text>This is an on-demand report of records available when requested, not a scheduled end-of-day report.</Text>
+        <Text>The full report is also attached as a PDF, including sales detail, profit summary and finalized closing stock.</Text>
         {provisional && <Text style={{ color: '#946000' }}>Profit is provisional: not every meat type sold has a finalized, unreversed daily closing.</Text>}
         <Heading as="h2" style={{ fontSize: '18px' }}>Sales detail</Heading>
         <table style={{ width: '100%', borderCollapse: 'collapse' }}><thead><tr>{['Shop / Invoice', 'Source', 'Meat', 'Kg', 'Rate', 'Cost / kg', 'Sales', 'Profit'].map(h => <th key={h} style={cell}>{h}</th>)}</tr></thead><tbody>

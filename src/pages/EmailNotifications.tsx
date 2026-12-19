@@ -28,7 +28,7 @@ export default function EmailNotifications() {
         <CardHeader><CardTitle className="flex items-center gap-2"><FileBarChart className="h-5 w-5" /> Daily business reports</CardTitle></CardHeader>
         <CardContent className="space-y-3">
           <p className="font-medium">Automatic daily report emails are not active yet.</p>
-          <p className="text-sm text-muted-foreground">The report recipient and sending time still need to be confirmed, and automatic delivery needs to be connected. You can continue viewing your reports in Reports Center.</p>
+          <p className="text-sm text-muted-foreground">Business report emails include a PDF with sales detail, profit summary and finalized closing stock. Automatic daily delivery is awaiting confirmation of the recipient and Pakistan-time schedule.</p>
           <Button variant="outline" asChild><Link to="/reports">Open Reports Center</Link></Button>
         </CardContent>
       </Card>
