@@ -1,3 +1,4 @@
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { fetchPosSales, posProfitLines, posTotals } from "@/lib/posSales";
 import { LoadingValue } from "@/components/LoadingValue";
 import { mergeCollections } from "@/lib/recoveries";
@@ -8,6 +9,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { computeNetProfit } from "@/lib/netProfit";
 import { reconcileClosing, valueClosingVariance } from "@/lib/closingVariance";
 import { fetchClosingCostRates, rateKey } from "@/lib/closingCostRate";
+import { fetchDailyWeightLoss, sumWeightLoss } from "@/lib/weightLoss";
 import { computeFarmBalances, totalPayableToFarms } from "@/lib/farmPayable";
 import { computeShopBalances, totalReceivableFromShops } from "@/lib/shopReceivable";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -410,15 +412,15 @@ const loaders: Record<string, ReportDef["load"]> = {
         { label: "Purchased", key: "purchased", format: "kg", align: "right" },
         { label: "Supplied", key: "supplied", format: "kg", align: "right" },
         { label: "Inventory Loss", key: "loss", format: "kg", align: "right" },
-        { label: "Current Stock", key: "current", format: "kg", align: "right" },
+        { label: "Remaining Weight (Loss)", key: "current", format: "kg", align: "right" },
       ],
       totals: [
-        { label: "Total Current Stock", value: fmtKg(tCur) },
+        { label: "Total Remaining Weight (Loss)", value: fmtKg(tCur) },
         { label: "Total Loss", value: fmtKg(tLoss) },
       ],
       kpis: [
         { label: "Meat Types", value: String(rows.length), icon: Boxes, tone: "bg-blue-500" },
-        { label: "Current Stock", value: fmtKg(tCur), icon: Boxes, tone: "bg-emerald-500" },
+        { label: "Remaining Weight (Loss)", value: fmtKg(tCur), icon: Boxes, tone: "bg-emerald-500" },
         { label: "Total Loss", value: fmtKg(tLoss), icon: PackageMinus, tone: "bg-red-500" },
       ],
     };
@@ -921,25 +923,18 @@ const loaders: Record<string, ReportDef["load"]> = {
   },
 
   profit_recon: async (f, o) => {
-    const [{ data: sup }, { data: exp }, { data: del }, { data: sc }] = await Promise.all([
+    const [{ data: sup }, { data: exp }, { data: del }, wlRows] = await Promise.all([
       supabase.from("supplies").select("weight_kg, rate_per_kg, cost_per_kg, supply_date, reversed_at, meat_type, shop_id, total_amount")
         .gte("supply_date", f.from).lte("supply_date", f.to).is("reversed_at", null),
       supabase.from("expenses").select("amount, expense_date")
         .gte("expense_date", f.from).lte("expense_date", f.to),
       supabase.from("deliveries").select("fuel_expense, labour_expense, other_expense, loading_date")
         .gte("loading_date", f.from).lte("loading_date", f.to),
-      supabase.from("stock_closings").select("closing_date, meat_type, variance_weight, status, variance_type, reversed_at")
-        .gte("closing_date", f.from).lte("closing_date", f.to)
-        .eq("status", "finalized" as any).in("variance_type", ["shortage", "surplus"] as any).is("reversed_at", null),
+      fetchDailyWeightLoss(f.from, f.to),
     ]);
-    // Finalized, non-reversed closings only: variance kg × the day's actual cost rate.
-    const rates = await fetchClosingCostRates(f.from, f.to);
-    let shortageCost = 0, surplusCredit = 0;
-    (sc ?? []).forEach((r: any) => {
-      const val = valueClosingVariance(r.variance_weight, rates.get(rateKey(r.closing_date, r.meat_type)) ?? 0);
-      shortageCost += val.shortageCost;
-      surplusCredit += val.surplusCredit;
-    });
+    // Remaining weight (purchased − sold) per day is weight loss at actual cost,
+    // deducted whether or not the day's closing is finalized.
+    const { shortageCost, surplusCredit } = sumWeightLoss(wlRows);
     const posRows = await fetchPosSales(f.from, f.to);
     const posLines = posProfitLines(posRows);
     const posGross = posLines.reduce((a, l) => a + num(l.weight_kg) * (num(l.rate_per_kg) - num(l.cost_per_kg)), 0);
@@ -955,9 +950,9 @@ const loaders: Record<string, ReportDef["load"]> = {
       { line: "  of which POS sales",       formula: "Σ (final rate − cost) × kg − discount", amount: round2(posGross) },
       { line: "− General Expenses",        formula: "Σ expenses.amount",           amount: -bd.generalExpense },
       { line: "− Truck Delivery Expenses", formula: "Σ (fuel + labour + other)",   amount: -bd.deliveryExpense },
-      { line: "− Finalized Shortage Cost", formula: "Σ shortage kg × actual cost rate", amount: -bd.finalizedShortageCost },
-      { line: "+ Finalized Surplus Credit", formula: "Σ surplus kg × actual cost rate", amount: bd.finalizedSurplusCredit },
-      { line: "= Net Profit",              formula: "Gross − Gen − Del − Shortage + Surplus", amount: bd.netProfit },
+      { line: "− Weight Loss / Shortage Cost", formula: "Σ (purchased − sold) kg × actual cost rate", amount: -bd.finalizedShortageCost },
+      { line: "+ Surplus Credit", formula: "Σ surplus kg × actual cost rate", amount: bd.finalizedSurplusCredit },
+      { line: "= Net Profit",              formula: "Gross − Gen − Del − Weight Loss + Surplus", amount: bd.netProfit },
     ];
     const saleDetails = (sup ?? []).map((s: any) => ({
       date: s.supply_date, party: o.shopMap.get(s.shop_id) ?? "—", source: "Supply",
@@ -993,7 +988,7 @@ const loaders: Record<string, ReportDef["load"]> = {
         { label: "Gross Profit", value: fmtMoney(bd.grossProfit) },
         { label: "General Exp", value: fmtMoney(bd.generalExpense) },
         { label: "Delivery Exp", value: fmtMoney(bd.deliveryExpense) },
-        { label: "Shortage Cost", value: fmtMoney(bd.finalizedShortageCost) },
+        { label: "Weight Loss Cost", value: fmtMoney(bd.finalizedShortageCost) },
         { label: "Surplus Credit", value: fmtMoney(bd.finalizedSurplusCredit) },
         { label: "Net Profit", value: fmtMoney(bd.netProfit) },
       ],
@@ -1001,7 +996,7 @@ const loaders: Record<string, ReportDef["load"]> = {
         { label: "Gross Profit", value: fmtMoney(bd.grossProfit), icon: TrendingUp, tone: "bg-emerald-500" },
         { label: "General Exp", value: fmtMoney(bd.generalExpense), icon: Wallet, tone: "bg-orange-500" },
         { label: "Delivery Exp", value: fmtMoney(bd.deliveryExpense), icon: Truck, tone: "bg-orange-500" },
-        { label: "Shortage Cost", value: fmtMoney(bd.finalizedShortageCost), icon: TrendingDown, tone: "bg-red-500" },
+        { label: "Weight Loss Cost", value: fmtMoney(bd.finalizedShortageCost), icon: TrendingDown, tone: "bg-red-500" },
         { label: "Surplus Credit", value: fmtMoney(bd.finalizedSurplusCredit), icon: TrendingUp, tone: "bg-emerald-500" },
         { label: "Net Profit", value: fmtMoney(bd.netProfit), icon: Calculator, tone: bd.netProfit >= 0 ? "bg-purple-500" : "bg-red-500" },
       ],
@@ -1370,25 +1365,15 @@ const Reports = () => {
           {def.supports.farm && (
             <div>
               <Label className="text-xs">Farm / Supplier</Label>
-              <Select value={filters.farm_id} onValueChange={(v) => setF({ farm_id: v })}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All</SelectItem>
-                  {farms.map((f) => <SelectItem key={f.id} value={f.id}>{f.name}</SelectItem>)}
-                </SelectContent>
-              </Select>
+              <SearchableSelect value={filters.farm_id} onValueChange={(v) => setF({ farm_id: v })}
+                options={[{ value: "all", label: "All" }, ...farms.map((f) => ({ value: f.id, label: f.name }))]} />
             </div>
           )}
           {def.supports.shop && (
             <div>
               <Label className="text-xs">Shop</Label>
-              <Select value={filters.shop_id} onValueChange={(v) => setF({ shop_id: v })}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All</SelectItem>
-                  {shops.map((s) => <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>)}
-                </SelectContent>
-              </Select>
+              <SearchableSelect value={filters.shop_id} onValueChange={(v) => setF({ shop_id: v })}
+                options={[{ value: "all", label: "All" }, ...shops.map((s) => ({ value: s.id, label: s.name }))]} />
             </div>
           )}
           {def.supports.user && (

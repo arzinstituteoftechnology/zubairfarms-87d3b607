@@ -1,3 +1,4 @@
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { useEffect, useState } from "react";
 import { noteIfFinalizedDay } from "@/lib/closingLockToast";
 import { validateNonNegative } from "@/lib/formValidation";
@@ -155,16 +156,12 @@ const Expenses = () => {
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div><Label>{t("expenses.category")}</Label>
-                <Select value={form.category} onValueChange={(v) => setForm({ ...form, category: v })}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>{CATEGORIES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
-                </Select>
+                <SearchableSelect value={form.category} onValueChange={(v) => setForm({ ...form, category: v })}
+                  options={CATEGORIES.map((c) => ({ value: c, label: c }))} />
               </div>
               <div><Label>{t("expenses.farm_optional")}</Label>
-                <Select value={form.farm_id || "__none"} onValueChange={(v) => setForm({ ...form, farm_id: v === "__none" ? "" : v })}>
-                  <SelectTrigger><SelectValue placeholder={t("common.none")} /></SelectTrigger>
-                  <SelectContent><SelectItem value="__none">{t("common.none")}</SelectItem>{farms.map((f) => <SelectItem key={f.id} value={f.id}>{f.name}</SelectItem>)}</SelectContent>
-                </Select>
+                <SearchableSelect value={form.farm_id || "__none"} onValueChange={(v) => setForm({ ...form, farm_id: v === "__none" ? "" : v })}
+                  options={[{ value: "__none", label: t("common.none") }, ...farms.map((f) => ({ value: f.id, label: f.name }))]} />
               </div>
             </div>
             <div><Label>{t("common.notes")}</Label><Textarea value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></div>

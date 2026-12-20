@@ -46,20 +46,16 @@ Deno.serve(async req => {
     if (!canSendBusinessReport(!!role, membership)) return json({ error: 'Only the business owner or Super Admin can send this report' }, 403);
     const { data: tenant, error: tenantError } = await db.from('tenants').select('id,company_name').eq('id', body.tenant_id).is('deleted_at', null).single();
     if (tenantError || !tenant) return json({ error: 'Business not found' }, 404);
-    const [supplies, posSales, expenses, deliveries, closings] = await Promise.all([
+    const [supplies, posSales, expenses, deliveries] = await Promise.all([
       allRows(() => db.from('supplies').select('id,shop_id,meat_type,weight_kg,rate_per_kg,cost_per_kg,total_amount,reversed_at,shops(name)').eq('tenant_id', tenant.id).eq('supply_date', body.date).is('reversed_at', null)),
       allRows(() => db.from('pos_sales').select('id,invoice_no,sale_date,total,paid,due,discount,subtotal,payment_method,voided_at,pos_sale_items(meat_type,weight_kg,final_rate,line_total,cost_per_kg)').eq('tenant_id', tenant.id).eq('sale_date', body.date).is('voided_at', null)),
       allRows(() => db.from('expenses').select('id,amount').eq('tenant_id', tenant.id).eq('expense_date', body.date)),
       allRows(() => db.from('deliveries').select('id,fuel_expense,labour_expense,other_expense').eq('tenant_id', tenant.id).eq('loading_date', body.date)),
-      allRows(() => db.from('stock_closings').select('id,meat_type,variance_weight,physical_stock,status,reversed_at').eq('tenant_id', tenant.id).eq('closing_date', body.date)),
     ]);
-    const rates: Record<string, number> = {};
-    for (const meat of new Set(closings.filter(r => r.status === 'finalized' && !r.reversed_at).map(r => r.meat_type))) {
-      const { data, error } = await db.rpc('compute_closing_cost_rate', { p_tenant: tenant.id, p_meat: meat, p_date: body.date });
-      if (error) throw new Error(error.message);
-      rates[meat] = Number(data ?? 0);
-    }
-    const report = buildBusinessReport({ companyName: tenant.company_name, date: body.date, supplies, posSales, expenses, deliveries, closings, rates });
+    // Same per-day weight loss figures the Dashboard and Reports read.
+    const { data: weightLoss, error: wlError } = await db.rpc('daily_weight_loss', { p_from: body.date, p_to: body.date, p_tenant: tenant.id }).order('meat_type');
+    if (wlError) throw new Error(wlError.message);
+    const report = buildBusinessReport({ companyName: tenant.company_name, date: body.date, supplies, posSales, expenses, deliveries, weightLoss: weightLoss ?? [] });
     if (!body.send) return json({ sent: false, preview: true, recipient: user.email, report });
     // Recipient is always the verified caller, never a browser-supplied address.
     const result = await sendTemplateEmail('daily-business-report', user.email, {

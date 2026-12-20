@@ -87,10 +87,10 @@
   },
   "dashboard": {
     "title": "ڈیش بورڈ",
-    "subtitle": "آج کی کارکردگی اور مجموعی اسٹاک",
+    "subtitle": "آج کی کارکردگی اور وزن میں کمی",
     "todays_purchase": "آج کی خریداری",
     "todays_supply": "آج کی سپلائی",
-    "current_stock": "موجودہ اسٹاک",
+    "current_stock": "آج وزن میں کمی",
     "todays_profit": "آج کا منافع",
     "revenue_minus_cost": "آمدنی − لاگت",
     "payable_to_farms": "فارمز کو واجب الادا",
@@ -109,7 +109,7 @@
     "purchase_on": "اس تاریخ کی خریداری",
     "supply_on": "اس تاریخ کی سپلائی",
     "profit_on": "اس تاریخ کا منافع",
-    "stock_on": "اس تاریخ تک اسٹاک"
+    "stock_on": "اس تاریخ کو وزن میں کمی"
   },
   "pos": {
     "title": "پی او ایس — نئی فروخت",

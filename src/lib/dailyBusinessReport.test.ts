@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildBusinessReport, canSendBusinessReport } from '../../supabase/functions/send-business-report/report.ts';
 
-const base = { companyName: 'Zubair', date: '2026-12-19', supplies: [], posSales: [], expenses: [], deliveries: [], closings: [], rates: {} };
+const base = { companyName: 'Zubair', date: '2026-12-19', supplies: [], posSales: [], expenses: [], deliveries: [], weightLoss: [] };
 
 describe('on-demand daily business report', () => {
   it('only lets the Super Admin or active business owner request reports', () => {
@@ -11,16 +11,16 @@ describe('on-demand daily business report', () => {
     expect(canSendBusinessReport(false, { tenant_role: 'owner', status: 'disabled' })).toBe(false);
     expect(canSendBusinessReport(false, null)).toBe(false);
   });
-  it('credits 4.10 kg surplus at 335 and excludes reversed and draft closings', () => {
-    const report = buildBusinessReport({ ...base, rates: { Chicken: 335 }, closings: [
-      { meat_type: 'Chicken', variance_weight: 4.1, status: 'finalized', reversed_at: null, physical_stock: 0 },
-      { meat_type: 'Chicken', variance_weight: -10, status: 'finalized', reversed_at: '2026-12-19', physical_stock: 0 },
-      { meat_type: 'Chicken', variance_weight: -10, status: 'draft', reversed_at: null, physical_stock: 0 },
-    ] });
-    expect(report.summary.find(s => s.label === '+ Finalized Surplus Credit')?.amount).toBe(1373.5);
-    expect(report.summary.find(s => s.label === '− Finalized Shortage Cost')?.amount).toBe(-0);
-    expect(report.summary.at(-1)?.amount).toBe(1373.5);
-    expect(report.closings).toHaveLength(1);
+  it('credits a 4.10 kg surplus at 335 and deducts weight loss without a finalized closing', () => {
+    const surplus = buildBusinessReport({ ...base, weightLoss: [{ day: '2026-12-19', meat_type: 'Chicken', purchased_kg: 0, sold_kg: 0, cost_rate: 335, shortage_kg: 0, shortage_cost: 0, surplus_kg: 4.1, surplus_credit: 1373.5, finalized: true }] });
+    expect(surplus.summary.find(s => s.label === '+ Surplus Credit')?.amount).toBe(1373.5);
+    expect(surplus.summary.at(-1)?.amount).toBe(1373.5);
+    const loss = buildBusinessReport({ ...base,
+      supplies: [{ meat_type: 'Chicken', weight_kg: 1, rate_per_kg: 25758.5, cost_per_kg: 0, total_amount: 25758.5, reversed_at: null }],
+      weightLoss: [{ day: '2026-12-19', meat_type: 'Chicken', purchased_kg: 1737, sold_kg: 1735.6, cost_rate: 318, shortage_kg: 1.4, shortage_cost: 445.2, surplus_kg: 0, surplus_credit: 0, finalized: false }] });
+    expect(loss.summary.find(s => s.label === '− Weight Loss / Shortage Cost')?.amount).toBe(-445.2);
+    expect(loss.summary.at(-1)).toEqual({ label: 'Net Profit', amount: 25313.3 });
+    expect(loss.weightLoss[0]).toMatchObject({ lossKg: 1.4, amount: 445.2 });
   });
   it('includes active supplies and POS discount without including voided or reversed sales', () => {
     const report = buildBusinessReport({ ...base, supplies: [
@@ -32,7 +32,6 @@ describe('on-demand daily business report', () => {
     ], expenses: [{ amount: 10 }], deliveries: [{ fuel_expense: 5, labour_expense: 2, other_expense: 3 }] });
     expect(report.summary[0].amount).toBe(225);
     expect(report.summary.at(-1)?.amount).toBe(205);
-    expect(report.provisional).toBe(true);
     expect(report.sales).toHaveLength(3);
   });
 });

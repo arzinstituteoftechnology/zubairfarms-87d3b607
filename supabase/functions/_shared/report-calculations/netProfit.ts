@@ -6,8 +6,8 @@
  *   General Expense = Σ expenses.amount for the date (active/non-reversed)
  *   Delivery Expense= Σ (fuel_expense + labour_expense + other_expense)
  *                     from deliveries whose loading_date matches the date
- *   Shortage Cost   = Σ finalized-unreversed closing shortage kg × actual cost rate
- *   Surplus Credit  = Σ finalized-unreversed closing surplus kg × actual cost rate
+ *   Shortage Cost   = Σ weight loss kg (purchased − sold, or a finalized closing's shortage) × actual cost rate
+ *   Surplus Credit  = Σ surplus kg (sold more than purchased) × actual cost rate
  *   Net Profit      = Gross − General − Delivery − Shortage Cost + Surplus Credit
  *
  * The helper is pure — callers pass in already-filtered rows so the same
@@ -15,9 +15,9 @@
  * single source of truth for Net Profit; do NOT duplicate the formula
  * anywhere else.
  *
- * NOTE: only finalized (non-reversed) closings contribute shortage cost or
- * surplus credit. Draft closings must pass 0 for both — they display as
- * "Provisional" in the UI and are neither deducted nor credited. Gross already
+ * NOTE: no stock remains at day end, so weight loss is deducted whether or not
+ * the day's closing is finalized (see ./weightLoss.ts; the `finalized*` input
+ * names are historical). Gross already
  * charges cost on every supplied kg, so surplus kg is credited back at the
  * same actual cost rate. Mortality and negative adjustments are already reflected in the
  * expected-stock formula so they do not double-count here.

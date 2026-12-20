@@ -21,6 +21,7 @@ import { useSettingsLists, activeOnly } from "@/hooks/useSettingsLists";
 import { computeNetProfit } from "@/lib/netProfit";
 import { valueClosingVariance } from "@/lib/closingVariance";
 import { fetchClosingCostRate } from "@/lib/closingCostRate";
+import { fetchDailyWeightLoss, sumWeightLoss } from "@/lib/weightLoss";
 import { computeShopBalances, totalReceivableFromShops } from "@/lib/shopReceivable";
 import { ShopReceivableDialog } from "@/components/ShopReceivableDialog";
 import { FinancialHealthSection } from "@/components/FinancialHealthSection";
@@ -245,11 +246,18 @@ const Dashboard = () => {
       const hasActivityWithoutClosing =
         closingRows.length === 0 &&
         (((pAll ?? []).length + (sAll ?? []).length) > 0);
+      // No stock remains at day end: purchased − supplied − POS sold is weight loss,
+      // valued at the day's actual cost and deducted with or without a finalized closing.
+      const wl = sumWeightLoss(await fetchDailyWeightLoss(today, today));
+      shortageKg = wl.shortageKg; surplusKg = wl.surplusKg;
+      shortageCostAll = wl.shortageCost; surplusEstValue = wl.surplusCredit;
+      finalizedShortageCost = wl.shortageCost; finalizedSurplusCredit = wl.surplusCredit;
+      stockKg = wl.shortageKg;
 
       // Net Profit (single source of truth: src/lib/netProfit.ts):
-      //   Gross Profit − General Expense − Delivery Expense − Finalized Shortage Cost + Finalized Surplus Credit
+      //   Gross Profit − General Expense − Delivery Expense − Weight Loss/Shortage Cost + Surplus Credit
       // Gross Profit stays PER SUPPLY LINE: Σ supplied_weight × (sale_rate − cost_per_kg).
-      // Remaining stock is inventory, not loss — we do NOT subtract full purchase value.
+      // Remaining weight is weight loss at actual cost (see src/lib/weightLoss.ts), never inventory.
       // Delivery costs live on the delivery record; the expenses table does NOT
       // duplicate them (no delivery_id linkage), so both sources are counted once.
       // POS counter sales are realised the same way as supplies.
@@ -429,16 +437,14 @@ const Dashboard = () => {
         <KpiCard icon={ShoppingCart} label={isToday ? t("dashboard.todays_purchase") : t("dashboard.purchase_on")} value={fmtKg(kpi.purchaseKg)} sub={t("dashboard.amt", { value: fmtMoney(kpi.purchaseAmt) })} />
         <KpiCard icon={Truck} label={isToday ? t("dashboard.todays_supply") : t("dashboard.supply_on")} value={fmtKg(kpi.supplyKg)} sub={t("dashboard.amt", { value: fmtMoney(kpi.supplyAmt) })} />
         <KpiCard icon={ShoppingCart} label={isToday ? "Today's Sales (POS)" : "POS Sales on date"} value={fmtMoney(kpi.posTotal ?? 0)} sub={`${kpi.posCount ?? 0} invoice(s) · ${fmtKg(kpi.posKg ?? 0)} · Due ${fmtMoney(kpi.posDue ?? 0)}`} />
-        <KpiCard icon={Boxes} label={isToday ? t("dashboard.current_stock") : t("dashboard.stock_on")} value={fmtKg(kpi.stockKg)} tone={kpi.stockKg < 0 ? "danger" : "default"} sub={selectedDate} />
+        <KpiCard icon={Boxes} label={isToday ? t("dashboard.current_stock") : t("dashboard.stock_on")} value={fmtKg(kpi.stockKg)} tone={kpi.stockKg > 0 ? "danger" : "default"} sub={kpi.surplusKg > 0 ? `Surplus ${fmtKg(kpi.surplusKg)} · credit ${fmtMoney(kpi.surplusEstValue)}` : `At cost ${fmtMoney(kpi.shortageCostAll)}`} />
         <KpiCard
           icon={TrendingUp}
           label={isToday ? t("dashboard.todays_profit") : t("dashboard.profit_on")}
           value={fmtMoney(kpi.profit)}
           tone={kpi.profit >= 0 ? "success" : "danger"}
           sub={
-            (kpi.closingStatus === "draft" || kpi.closingStatus === "mixed")
-              ? `Gross ${fmtMoney(kpi.grossProfit)} − Exp ${fmtMoney(kpi.generalExpense)} − Del ${fmtMoney(kpi.deliveryExpense)} · Provisional (closing not finalized)`
-              : `Gross ${fmtMoney(kpi.grossProfit)} − Exp ${fmtMoney(kpi.generalExpense)} − Del ${fmtMoney(kpi.deliveryExpense)}${kpi.finalizedShortageCost > 0 ? ` − Shortage ${fmtMoney(kpi.finalizedShortageCost)}` : ""}${kpi.finalizedSurplusCredit > 0 ? ` + Surplus Credit ${fmtMoney(kpi.finalizedSurplusCredit)}` : ""}`
+            `Gross ${fmtMoney(kpi.grossProfit)} − Exp ${fmtMoney(kpi.generalExpense)} − Del ${fmtMoney(kpi.deliveryExpense)}${kpi.finalizedShortageCost > 0 ? ` − Weight Loss ${fmtMoney(kpi.finalizedShortageCost)}` : ""}${kpi.finalizedSurplusCredit > 0 ? ` + Surplus Credit ${fmtMoney(kpi.finalizedSurplusCredit)}` : ""}`
           }
         />
         <KpiCard
@@ -518,7 +524,7 @@ const Dashboard = () => {
       ) : kpi.closingStatus === "finalized" ? (
         <div className="flex items-center gap-2 rounded-md border border-success/40 bg-success/5 px-3 py-2 text-xs text-success">
           <CheckCircle2 className="h-4 w-4" />
-          <span>Closing finalized — variance posted and next-day opening stock generated.</span>
+          <span>Closing finalized — weight loss posted for this day.</span>
         </div>
       ) : kpi.closingStatus === "reversed" ? (
         <div className="flex items-center gap-2 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
@@ -529,8 +535,8 @@ const Dashboard = () => {
         <div className="flex items-start gap-2 rounded-md border border-warning/40 bg-warning/5 px-3 py-2 text-sm">
           <AlertTriangle className="h-4 w-4 mt-0.5 text-warning shrink-0" />
           <div className="flex-1">
-            <div className="font-semibold text-warning">Daily Closing is missing for this date.</div>
-            <div className="text-xs text-muted-foreground">Transactions exist for {selectedDate} but no closing has been recorded.</div>
+            <div className="font-semibold text-warning">This day is not closed yet.</div>
+            <div className="text-xs text-muted-foreground">Weight loss is already deducted from profit. The day closes automatically when the next day's first purchase or supply is saved.</div>
           </div>
           <Button size="sm" variant="outline" onClick={() => navigate("/stock-closing")}>Open Closing</Button>
         </div>
@@ -554,9 +560,9 @@ const Dashboard = () => {
         />
         <KpiCard
           icon={TrendingDown}
-          label={`Shortage on ${selectedDate}`}
+          label={`Weight Loss on ${selectedDate}`}
           value={fmtKg(kpi.shortageKg)}
-          sub="Physical stock below expected"
+          sub="Purchased weight not sold"
           tone={kpi.shortageKg > 0 ? "danger" : "default"}
           onClick={() => navigate("/closing-history")}
         />
@@ -564,15 +570,15 @@ const Dashboard = () => {
           icon={TrendingUp}
           label={`Surplus on ${selectedDate}`}
           value={fmtKg(kpi.surplusKg)}
-          sub="Physical stock above expected"
+          sub="Sold more than purchased"
           tone={kpi.surplusKg > 0 ? "warning" : "default"}
           onClick={() => navigate("/closing-history")}
         />
         <KpiCard
           icon={Wallet}
-          label={`Shortage Cost on ${selectedDate}`}
+          label={`Weight Loss Cost on ${selectedDate}`}
           value={fmtMoney(kpi.shortageCostAll)}
-          sub={kpi.finalizedShortageCost < kpi.shortageCostAll ? "Provisional — closing not finalized" : "Deducted from Net Profit"}
+          sub="Deducted from Net Profit"
           tone={kpi.shortageCostAll > 0 ? "danger" : "default"}
           onClick={() => navigate("/stock-closing")}
         />
@@ -580,7 +586,7 @@ const Dashboard = () => {
           icon={Wallet}
           label={`Surplus Credit on ${selectedDate}`}
           value={fmtMoney(kpi.surplusEstValue)}
-          sub={kpi.finalizedSurplusCredit < kpi.surplusEstValue ? "Provisional — closing not finalized" : "Added to Net Profit"}
+          sub="Added to Net Profit"
           tone={kpi.surplusEstValue > 0 ? "warning" : "default"}
         />
         <KpiCard icon={Boxes} label={`Expected Closing on ${selectedDate}`} value={fmtKg(kpi.expectedClosingKg)} sub="Opening + Purchases − Supplies + Adj − Mortality" />

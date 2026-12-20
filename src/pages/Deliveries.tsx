@@ -1,3 +1,4 @@
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { useEffect, useState } from "react";
 import { noteIfFinalizedDay } from "@/lib/closingLockToast";
 import { validateNonNegative } from "@/lib/formValidation";
@@ -165,10 +166,8 @@ const Deliveries = () => {
                 </Select>
               </div>
               <div><Label>{t("deliveries.farm")}</Label>
-                <Select value={form.farm_id || "__none"} onValueChange={(v) => setForm({ ...form, farm_id: v === "__none" ? "" : v })}>
-                  <SelectTrigger><SelectValue placeholder={t("deliveries.select_farm")} /></SelectTrigger>
-                  <SelectContent><SelectItem value="__none">{t("common.none")}</SelectItem>{farms.map((f) => <SelectItem key={f.id} value={f.id}>{f.name}</SelectItem>)}</SelectContent>
-                </Select>
+                <SearchableSelect value={form.farm_id || "__none"} onValueChange={(v) => setForm({ ...form, farm_id: v === "__none" ? "" : v })}
+                  options={[{ value: "__none", label: t("common.none") }, ...farms.map((f) => ({ value: f.id, label: f.name }))]} />
               </div>
             </div>
             <div className="grid grid-cols-3 gap-3">

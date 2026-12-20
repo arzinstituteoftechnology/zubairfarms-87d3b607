@@ -1,3 +1,4 @@
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
@@ -402,7 +403,7 @@ const StockClosing = () => {
       }
       toast.success(`${r.meat_type} closing finalized. Tomorrow's opening stock is ${fmtKg(physical)}.`);
     } else {
-      toast.success(`${r.meat_type} draft saved. Finalize to lock profit & opening stock.`);
+      toast.success(`${r.meat_type} draft saved. Weight loss is already deducted from profit; finalize to lock the day.`);
     }
     updateRow(i, { saving: false, closingId: saved?.id });
     load();
@@ -722,23 +723,13 @@ const StockClosing = () => {
                           <div className="grid grid-cols-2 gap-2">
                             <div>
                               <label className="text-xs text-muted-foreground block mb-1">Farm</label>
-                              <Select value={r.farm_id ?? "__none__"} onValueChange={(v) => updateRow(confirmIdx!, { farm_id: v === "__none__" ? null : v })}>
-                                <SelectTrigger className="h-8"><SelectValue placeholder="Select farm" /></SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="__none__">— None —</SelectItem>
-                                  {farms.map((f) => <SelectItem key={f.id} value={f.id}>{f.name}</SelectItem>)}
-                                </SelectContent>
-                              </Select>
+                              <SearchableSelect className="h-8" value={r.farm_id ?? "__none__"} onValueChange={(v) => updateRow(confirmIdx!, { farm_id: v === "__none__" ? null : v })}
+                                options={[{ value: "__none__", label: "— None —" }, ...farms.map((f) => ({ value: f.id, label: f.name }))]} />
                             </div>
                             <div>
                               <label className="text-xs text-muted-foreground block mb-1">Shop</label>
-                              <Select value={r.shop_id ?? "__none__"} onValueChange={(v) => updateRow(confirmIdx!, { shop_id: v === "__none__" ? null : v })}>
-                                <SelectTrigger className="h-8"><SelectValue placeholder="Select shop" /></SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="__none__">— None —</SelectItem>
-                                  {shops.map((s) => <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>)}
-                                </SelectContent>
-                              </Select>
+                              <SearchableSelect className="h-8" value={r.shop_id ?? "__none__"} onValueChange={(v) => updateRow(confirmIdx!, { shop_id: v === "__none__" ? null : v })}
+                                options={[{ value: "__none__", label: "— None —" }, ...shops.map((s) => ({ value: s.id, label: s.name }))]} />
                             </div>
                             <div className="col-span-2">
                               <label className="text-xs text-muted-foreground block mb-1">Bird Count</label>

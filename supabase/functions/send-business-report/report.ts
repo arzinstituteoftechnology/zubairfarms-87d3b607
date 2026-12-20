@@ -1,7 +1,7 @@
 import { computeNetProfit } from '../_shared/report-calculations/netProfit.ts';
 import { calcSupplyLineProfit } from '../_shared/report-calculations/profit.ts';
 import { activeSales, posProfitLines, type PosSaleRow } from '../_shared/report-calculations/posProfit.ts';
-import { valueClosingVariance } from '../_shared/report-calculations/closingVariance.ts';
+import { sumWeightLoss, type WeightLossRow } from '../_shared/report-calculations/weightLoss.ts';
 
 export function canSendBusinessReport(superAdmin: boolean, membership: { tenant_role: string; status: string } | null) {
   return superAdmin || (membership?.tenant_role === 'owner' && membership.status === 'active');
@@ -9,19 +9,15 @@ export function canSendBusinessReport(superAdmin: boolean, membership: { tenant_
 
 export function buildBusinessReport(input: {
   companyName: string; date: string; supplies: any[]; posSales: PosSaleRow[];
-  expenses: any[]; deliveries: any[]; closings: any[]; rates: Record<string, number>;
+  expenses: any[]; deliveries: any[]; weightLoss: WeightLossRow[];
 }) {
-  let shortage = 0, surplus = 0;
-  const finalized = input.closings.filter(r => r.status === 'finalized' && !r.reversed_at);
-  for (const r of finalized) {
-    const value = valueClosingVariance(r.variance_weight, input.rates[r.meat_type] ?? 0);
-    shortage += value.shortageCost; surplus += value.surplusCredit;
-  }
+  // Remaining weight is weight loss at actual cost, deducted with or without a finalized closing.
+  const wl = sumWeightLoss(input.weightLoss);
   const supplies = input.supplies.filter(r => !r.reversed_at);
   const pos = activeSales(input.posSales);
   const breakdown = computeNetProfit({
     supplies: [...supplies, ...posProfitLines(pos)], expenses: input.expenses,
-    deliveries: input.deliveries, finalizedShortageCost: shortage, finalizedSurplusCredit: surplus,
+    deliveries: input.deliveries, finalizedShortageCost: wl.shortageCost, finalizedSurplusCredit: wl.surplusCredit,
   });
   const sales = supplies.map(s => ({
     party: s.shops?.name ?? '—', source: 'Supply', meat: s.meat_type,
@@ -36,19 +32,20 @@ export function buildBusinessReport(input: {
     });
     if (Number(sale.discount)) sales.push({ party: `POS #${sale.invoice_no}`, source: 'POS Discount', meat: '—', weight: 0, rate: 0, cost: 0, total: -Number(sale.discount), profit: -Number(sale.discount) });
   }
-  const meatTypes = new Set(sales.filter(s => s.meat !== '—').map(s => s.meat));
-  const provisional = [...meatTypes].some(meat => !finalized.some(r => r.meat_type === meat));
   return {
     companyName: input.companyName, date: input.date, generatedAt: new Date().toISOString(),
     sales, summary: [
       { label: 'Gross Profit', amount: breakdown.grossProfit },
       { label: '− General Expenses', amount: -breakdown.generalExpense },
       { label: '− Delivery Expenses', amount: -breakdown.deliveryExpense },
-      { label: '− Finalized Shortage Cost', amount: -breakdown.finalizedShortageCost },
-      { label: '+ Finalized Surplus Credit', amount: breakdown.finalizedSurplusCredit },
-      { label: provisional ? 'Net Profit (Provisional)' : 'Net Profit', amount: breakdown.netProfit },
+      { label: '− Weight Loss / Shortage Cost', amount: -breakdown.finalizedShortageCost },
+      { label: '+ Surplus Credit', amount: breakdown.finalizedSurplusCredit },
+      { label: 'Net Profit', amount: breakdown.netProfit },
     ],
-    closings: finalized.map(r => ({ meat: r.meat_type, physical: Number(r.physical_stock), variance: Number(r.variance_weight) })),
-    provisional,
+    weightLoss: input.weightLoss.map(r => ({
+      meat: r.meat_type, purchased: Number(r.purchased_kg), sold: Number(r.sold_kg),
+      lossKg: Number(r.shortage_kg) - Number(r.surplus_kg), rate: Number(r.cost_rate),
+      amount: Number(r.shortage_cost) - Number(r.surplus_credit),
+    })),
   };
 }

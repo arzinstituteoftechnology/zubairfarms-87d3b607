@@ -1,3 +1,4 @@
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { useEffect, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -248,10 +249,8 @@ const Purchases = () => {
                     className="cursor-not-allowed opacity-70"
                   />
                 ) : (
-                  <Select value={form.farm_id} onValueChange={(v) => setForm({ ...form, farm_id: v })}>
-                    <SelectTrigger><SelectValue placeholder={t("purchases.select_farm")} /></SelectTrigger>
-                    <SelectContent>{farms.map((f) => <SelectItem key={f.id} value={f.id}>{f.name}</SelectItem>)}</SelectContent>
-                  </Select>
+                  <SearchableSelect value={form.farm_id} onValueChange={(v) => setForm({ ...form, farm_id: v })}
+                    placeholder={t("purchases.select_farm")} options={farms.map((f) => ({ value: f.id, label: f.name }))} />
                 )}
               </div>
             </div>

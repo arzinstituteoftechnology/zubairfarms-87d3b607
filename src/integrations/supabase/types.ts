@@ -3272,6 +3272,10 @@ export type Database = {
         Args: { _action: string; _module: string }
         Returns: undefined
       }
+      auto_close_previous_days: {
+        Args: { p_before: string; p_tenant: string }
+        Returns: number
+      }
       bootstrap_super_admin: {
         Args: Record<PropertyKey, never>
         Returns: boolean
@@ -3349,6 +3353,21 @@ export type Database = {
         Returns: number
       }
       current_tenant_id: { Args: Record<PropertyKey, never>; Returns: string }
+      daily_weight_loss: {
+        Args: { p_from: string; p_tenant?: string; p_to: string }
+        Returns: {
+          cost_rate: number
+          day: string
+          finalized: boolean
+          meat_type: string
+          purchased_kg: number
+          shortage_cost: number
+          shortage_kg: number
+          sold_kg: number
+          surplus_credit: number
+          surplus_kg: number
+        }[]
+      }
       delete_backup: {
         Args: { _id: string; _reason?: string }
         Returns: boolean

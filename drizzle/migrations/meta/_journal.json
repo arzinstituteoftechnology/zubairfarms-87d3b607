@@ -64,6 +64,13 @@
       "when": 1797512033166,
       "tag": "0008_closing_variance_actual_cost",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797761799508,
+      "tag": "0009_weight_loss_daily_and_auto_close",
+      "breakpoints": true
     }
   ]
 }

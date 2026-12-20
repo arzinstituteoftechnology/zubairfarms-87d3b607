@@ -14,7 +14,7 @@ export function createBusinessReportPdf(report: ReturnType<typeof buildBusinessR
   pdf.setFontSize(11);
   pdf.text(text(`${report.companyName} | ${report.date} | Currency: PKR`), 14, 25);
   pdf.setFontSize(9);
-  pdf.text(report.provisional ? 'PROVISIONAL: Not all sold meat types have a finalized daily closing.' : 'Finalized closing variances included.', 14, 32);
+  pdf.text('Remaining weight (purchased - sold) is deducted as weight loss at actual cost.', 14, 32);
   autoTable(pdf, {
     startY: 39, margin: { left: 14, right: 14 },
     head: [['Shop / Invoice', 'Source', 'Meat', 'Kg', 'Rate', 'Cost / kg', 'Sales (PKR)', 'Profit (PKR)']],
@@ -38,9 +38,9 @@ export function createBusinessReportPdf(report: ReturnType<typeof buildBusinessR
     didParseCell: data => { if (data.section === 'body' && data.row.index === report.summary.length - 1) { data.cell.styles.fontStyle = 'bold'; data.cell.styles.fillColor = [251, 240, 240]; } },
   });
   autoTable(pdf, {
-    startY: nextSection('Finalized Closing Stock'), margin: { left: 14, right: 14 },
-    head: [['Meat', 'Physical stock (kg)', 'Variance (kg)']],
-    body: report.closings.length ? report.closings.map(r => [text(r.meat), r.physical.toFixed(3), r.variance.toFixed(3)]) : [['No finalized, unreversed closing on this date.', '', '']],
+    startY: nextSection('Weight Loss (remaining weight at cost)'), margin: { left: 14, right: 14 },
+    head: [['Meat', 'Purchased (kg)', 'Sold (kg)', 'Weight loss (kg)', 'Cost / kg', 'Amount (PKR)']],
+    body: report.weightLoss.length ? report.weightLoss.map(r => [text(r.meat), r.purchased.toFixed(3), r.sold.toFixed(3), r.lossKg.toFixed(3), money(r.rate), money(r.amount)]) : [['No purchases or sales on this date.', '', '', '', '', '']],
     styles: { fontSize: 9, cellPadding: 3 }, headStyles: { fillColor: [160, 34, 34] },
   });
   const count = pdf.getNumberOfPages();

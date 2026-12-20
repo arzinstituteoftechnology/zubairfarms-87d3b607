@@ -1,3 +1,4 @@
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { mergeCollections, sumActive, type CollectionRow } from "@/lib/recoveries";
 import { noteIfFinalizedDay } from "@/lib/closingLockToast";
 import { Badge } from "@/components/ui/badge";
@@ -290,10 +291,8 @@ const DailyRecovery = () => {
           <div className="space-y-3">
             <div>
               <Label>Shop</Label>
-              <select className="border rounded-md h-10 px-2 w-full bg-background" value={form.shop_id} onChange={(e) => setForm({ ...form, shop_id: e.target.value })}>
-                <option value="">Select a shop…</option>
-                {shops.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-              </select>
+              <SearchableSelect value={form.shop_id} onValueChange={(v) => setForm({ ...form, shop_id: v })}
+                placeholder="Select a shop…" options={shops.map((s) => ({ value: s.id, label: s.name }))} />
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div><Label>Date</Label><Input type="date" value={form.recovery_date} onChange={(e) => setForm({ ...form, recovery_date: e.target.value })} /></div>

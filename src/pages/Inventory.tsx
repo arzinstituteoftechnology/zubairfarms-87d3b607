@@ -243,7 +243,7 @@ const Inventory = () => {
       };
       reasonMetas.forEach((rm) => { base[`${rm.label} (kg)`] = num(r.breakdown[rm.key]); });
       base["Inventory Loss (kg)"] = r.loss;
-      base["Current Stock (kg)"] = r.current;
+      base["Remaining Weight (Loss) (kg)"] = r.current;
       out.push(base);
     });
     return out;
@@ -260,7 +260,7 @@ const Inventory = () => {
         { label: "Purchased", value: (r: Row) => fmtKg(r.purchased), align: "right" },
         { label: "Supplied", value: (r: Row) => fmtKg(r.supplied), align: "right" },
         { label: "Inventory Loss", value: (r: Row) => fmtKg(r.loss), align: "right" },
-        { label: "Current Stock", value: (r: Row) => fmtKg(r.current), align: "right" },
+        { label: "Remaining Weight (Loss)", value: (r: Row) => fmtKg(r.current), align: "right" },
       ],
       rows: filtered,
       totals: [
@@ -268,7 +268,7 @@ const Inventory = () => {
         { label: "Purchased", value: fmtKg(totals.purchased) },
         { label: "Supplied", value: fmtKg(totals.supplied) },
         { label: "Inventory Loss", value: fmtKg(totals.loss) },
-        { label: "Current Stock", value: fmtKg(totals.current) },
+        { label: "Remaining Weight (Loss)", value: fmtKg(totals.current) },
       ],
     });
   };
@@ -288,7 +288,7 @@ const Inventory = () => {
     pdf.text(`As of ${selectedDate}`, 14, 20);
     autoTable(pdf, {
       startY: 26,
-      head: [["Meat Type", "Opening", "Purchased", "Supplied", ...reasonMetas.map((r) => r.label), "Loss", "Current"]],
+      head: [["Meat Type", "Opening", "Purchased", "Supplied", ...reasonMetas.map((r) => r.label), "Loss", "Remaining (Loss)"]],
       body: filtered.map((r) => [
         r.meat_type,
         fmtKg(r.opening), fmtKg(r.purchased), fmtKg(r.supplied),
@@ -317,16 +317,16 @@ const Inventory = () => {
 
   return (
     <div className="space-y-4">
-      <SeoHead title="Inventory" description="Real-time current stock, inventory loss breakdown and reports." path="/inventory" />
+      <SeoHead title="Inventory" description="Weight loss breakdown and reports." path="/inventory" />
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Inventory</h1>
         <p className="text-sm text-muted-foreground">
-          Current Stock = Opening + Purchases − Supplies − Inventory Loss
+          Remaining weight (loss) = Opening + Purchases − Supplies − Recorded Loss. No stock is carried over: whatever remains is weight loss.
         </p>
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiCard title="Current Stock" value={fmtKg(currentStockTotal)} icon={Boxes} tone="bg-emerald-500" />
+        <KpiCard title="Weight Loss" value={fmtKg(currentStockTotal)} icon={Boxes} tone="bg-emerald-500" />
         <KpiCard title="Today's Inventory Loss" value={fmtKg(lossToday)} icon={PackageMinus} tone="bg-red-500" />
         <KpiCard title="This Week Loss" value={fmtKg(lossWeek)} icon={CalendarDays} tone="bg-orange-500" />
         <KpiCard title="This Month Loss" value={fmtKg(lossMonth)} icon={CalendarRange} tone="bg-amber-500" />
@@ -375,7 +375,7 @@ const Inventory = () => {
                 <TableHead className="text-end">Physical</TableHead>
                 <TableHead className="text-end">Difference</TableHead>
                 <TableHead>Status</TableHead>
-                <TableHead className="text-end">Current</TableHead>
+                <TableHead className="text-end">Remaining (Loss)</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>

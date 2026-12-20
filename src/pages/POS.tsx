@@ -1,3 +1,4 @@
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { computeBill, money2, kg3 } from "@/lib/posSales";
@@ -134,10 +135,8 @@ const POS = () => {
             <div><Label>{t("pos.date")}</Label><Input type="date" value={saleDate} onChange={(e) => setSaleDate(e.target.value)} /></div>
             {customersEnabled && (
             <div><Label>{t("pos.customer_optional")}</Label>
-              <Select value={customerId || "__walk"} onValueChange={(v) => setCustomerId(v === "__walk" ? "" : v)}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent><SelectItem value="__walk">{t("pos.walk_in")}</SelectItem>{customers.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
-              </Select>
+              <SearchableSelect value={customerId || "__walk"} onValueChange={(v) => setCustomerId(v === "__walk" ? "" : v)}
+                options={[{ value: "__walk", label: t("pos.walk_in") }, ...customers.map((c) => ({ value: c.id, label: c.name }))]} />
             </div>
             )}
             <div><Label>{t("pos.type")}</Label>

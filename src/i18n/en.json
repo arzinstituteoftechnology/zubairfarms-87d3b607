@@ -87,10 +87,10 @@
   },
   "dashboard": {
     "title": "Dashboard",
-    "subtitle": "Today's performance & overall stock",
+    "subtitle": "Today's performance & weight loss",
     "todays_purchase": "Today's purchase",
     "todays_supply": "Today's supply",
-    "current_stock": "Current stock",
+    "current_stock": "Weight loss today",
     "todays_profit": "Today's profit",
     "revenue_minus_cost": "Revenue − Cost",
     "payable_to_farms": "Payable to farms",
@@ -109,7 +109,7 @@
     "purchase_on": "Purchase on date",
     "supply_on": "Supply on date",
     "profit_on": "Profit on date",
-    "stock_on": "Stock on date"
+    "stock_on": "Weight loss on date"
   },
   "pos": {
     "title": "POS — New Sale",
@@ -329,7 +329,7 @@
   },
   "inventory": {
     "title": "Inventory",
-    "subtitle": "Current stock balance per meat type (purchased − supplied)",
+    "subtitle": "Remaining weight (loss) per meat type (purchased − supplied)",
     "meat_type": "Meat type",
     "total_purchased": "Total purchased",
     "total_supplied": "Total supplied",
