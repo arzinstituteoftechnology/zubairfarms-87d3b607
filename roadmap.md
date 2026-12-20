@@ -1,5 +1,4 @@
 # Current work
-- Done: on-demand daily report prepared and verified with existing calculations; all 154 tests passed.
-- Done: Zubair's report for 2026-12-19 sent to the temporary test recipient; the email service recorded a sent event.
-- Done: PDF attachment verified against Zubair's 13 sales and PKR 20,558.50 provisional net profit; two-page report and 12-page pagination checked visually. Live PDF email send returned sent=true.
-- Pending user answers: automatic daily delivery time and whether to use the temporary recipient until the permanent address arrives. Recurring delivery remains off.
+- Done: daily weight loss is included in Dashboard, Total Profit Report and email/PDF calculations, even without a finalized closing.
+- Done: review follow-up — future dates cannot close today, automatic closing uses bounded batches and catches cancellation; redundant Dashboard rate requests removed. Rollback-only live regression passed, along with all 159 unit tests.
+- Waiting on user: original report recipient and a recurring delivery time. User declined recurring delivery to the temporary test address; automatic sending remains off.

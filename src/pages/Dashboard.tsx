@@ -19,8 +19,6 @@ import { useModuleFlags } from "@/hooks/useModuleFlags";
 import { SeoHead } from "@/components/SeoHead";
 import { useSettingsLists, activeOnly } from "@/hooks/useSettingsLists";
 import { computeNetProfit } from "@/lib/netProfit";
-import { valueClosingVariance } from "@/lib/closingVariance";
-import { fetchClosingCostRate } from "@/lib/closingCostRate";
 import { fetchDailyWeightLoss, sumWeightLoss } from "@/lib/weightLoss";
 import { computeShopBalances, totalReceivableFromShops } from "@/lib/shopReceivable";
 import { ShopReceivableDialog } from "@/components/ShopReceivableDialog";
@@ -200,20 +198,13 @@ const Dashboard = () => {
       const supplyKg = sum(sAll, "weight_kg");
       const supplyAmt = sum(sAll, "total_amount");
       // ---- Daily Closing Variance for the selected date ------------------
-      // Load all closings for the selected date to compute variance KPIs and
-      // finalized shortage cost (only finalized-unreversed contributes to Net Profit).
+      // Load stored closings for status and physical/expected weight KPIs only.
+      // Daily weight loss below supplies every profit and loss value.
       const { data: closingsToday } = await supabase
         .from("stock_closings")
         .select("id, tenant_id, meat_type, opening_stock, purchases_kg, supplies_kg, positive_adjustments_kg, negative_adjustments_kg, mortality_weight, expected_closing_stock, physical_stock, system_stock, variance_weight, variance_type, shortage_cost, status, reversed_at, closing_date")
         .eq("closing_date", today);
       const closingRows = (closingsToday ?? []) as any[];
-      // Actual cost rate per meat type for the date (supplies cost → day purchases → 30-day WAR)
-      const closingMeats = Array.from(new Set(closingRows.map((c) => c.meat_type)));
-      const warMap = new Map<string, number>();
-      await Promise.all(closingMeats.map(async (mt) => {
-        const tenantId = (closingRows.find((c) => c.meat_type === mt) as any)?.tenant_id;
-        warMap.set(mt, await fetchClosingCostRate(mt, today, tenantId ?? null));
-      }));
       let expectedClosingKg = 0, physicalClosingKg = 0, shortageKg = 0, surplusKg = 0;
       let shortageCostAll = 0, surplusEstValue = 0, finalizedShortageCost = 0, finalizedSurplusCredit = 0;
       let draftCount = 0, finalCount = 0, reversedCount = 0;
@@ -223,19 +214,8 @@ const Dashboard = () => {
         else draftCount++;
         const exp = Number(c.expected_closing_stock ?? c.system_stock ?? 0);
         const phys = Number(c.physical_stock ?? 0);
-        const vw = Number(c.variance_weight ?? (phys - exp));
         expectedClosingKg += exp;
         physicalClosingKg += phys;
-        if (vw < 0) shortageKg += Math.abs(vw);
-        else if (vw > 0) surplusKg += vw;
-        // Variance kg × the day's actual cost rate (never the 30-day average).
-        const val = valueClosingVariance(vw, warMap.get(c.meat_type) ?? 0);
-        shortageCostAll += val.shortageCost;
-        surplusEstValue += val.surplusCredit;
-        if (c.status === "finalized" && !c.reversed_at) {
-          finalizedShortageCost += val.shortageCost;
-          finalizedSurplusCredit += val.surplusCredit;
-        }
       });
       const closingStatus: KPI["closingStatus"] =
         closingRows.length === 0 ? "none"

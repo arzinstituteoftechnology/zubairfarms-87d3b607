@@ -2,9 +2,8 @@
  * Actual cost rate used to value a Daily Closing variance (shortage / surplus).
  *
  * For a closing date + meat type the rate is, in order:
- *   1. that date's non-reversed supplies: Σ(weight × cost_per_kg) / Σ weight
- *      (the same cost basis Gross Profit uses),
- *   2. that date's purchases: Σ total_amount / Σ weight,
+ *   1. that date's non-reversed purchases: Σ total_amount / Σ weight,
+ *   2. that date's non-reversed supplies: Σ(weight × cost_per_kg) / Σ weight,
  *   3. the 30-day weighted average purchase rate (last fallback).
  *
  * The rule lives in the database (`compute_closing_cost_rate`), which
